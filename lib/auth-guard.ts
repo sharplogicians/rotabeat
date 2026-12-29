@@ -3,9 +3,11 @@ import { NextResponse } from "next/server"
 
 export interface AuthUser {
   id: string
-  role: "business_owner" | "head_office" | "manager" | "kiosk" | "employee"
+  role: "super_admin" | "business_owner" | "head_office" | "manager" | "kiosk" | "employee"
+  businessId?: string | null
   locationId?: string | null
   userName?: string
+  sessionVersion?: number
 }
 
 /**
@@ -91,36 +93,72 @@ export function getApiUser(request: Request): AuthUser | null {
   const userRole = request.headers.get("x-user-role")
   const userName = request.headers.get("x-user-name")
   const userSite = request.headers.get("x-user-site")
+  const businessId = request.headers.get("x-business-id")
+  const sessionVerRaw = request.headers.get("x-session-version")
 
   if (userId && userRole) {
     return {
       id: userId,
       role: userRole as AuthUser["role"],
+      businessId: businessId || null,
       locationId: userSite || null,
       userName: userName || undefined,
+      sessionVersion: sessionVerRaw !== null ? Number(sessionVerRaw) : undefined,
     }
   }
 
   // 2. Direct Cookie Fallback (Guarantees authentication works even if proxy headers are bypassed)
   try {
     const cookieHeader = request.headers.get("cookie") || ""
-    const match =
-      cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`)) ||
-      cookieHeader.match(/(?:^|;\s*)rotaflow_session=([^;]+)/)
+    const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`))
     if (match && match[1]) {
       const session = verifySessionToken(match[1])
       if (session) {
         return {
           id: session.userId,
           role: session.role as AuthUser["role"],
+          businessId: session.businessId || null,
           locationId: session.locationId || null,
           userName: session.userName,
+          sessionVersion: session.sessionVersion,
         }
       }
     }
   } catch {}
 
   return null
+}
+
+/**
+ * Ensures the authenticated user belongs to a valid business tenant (unless super_admin)
+ * and throws HTTP 403 if attempting to access another tenant's businessId.
+ */
+export function enforceBusinessAccess(user: AuthUser, targetBusinessId?: string | null): string {
+  if (user.role === "super_admin") {
+    if (!targetBusinessId) {
+      throw NextResponse.json(
+        { success: false, message: "Target businessId is required for super_admin action." },
+        { status: 400 }
+      )
+    }
+    return targetBusinessId
+  }
+
+  if (!user.businessId) {
+    throw NextResponse.json(
+      { success: false, message: "Access Denied: No business context in session." },
+      { status: 403 }
+    )
+  }
+
+  if (targetBusinessId && targetBusinessId !== user.businessId) {
+    throw NextResponse.json(
+      { success: false, message: "Access Denied: Cross-business access is forbidden." },
+      { status: 403 }
+    )
+  }
+
+  return user.businessId
 }
 
 /**

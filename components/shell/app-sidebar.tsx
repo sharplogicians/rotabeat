@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   Building2,
+  CreditCard,
   Settings,
   Tablet,
   Clock,
@@ -43,6 +44,7 @@ const NAV_ITEMS = [
 
 const HEAD_OFFICE_ITEMS = [
   { href: "/sites", label: "Manage Locations", icon: Building2 },
+  { href: "/billing", label: "Billing & Usage", icon: CreditCard },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const
 

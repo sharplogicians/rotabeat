@@ -1,14 +1,22 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
+import { getApiUser } from "@/lib/auth-guard"
 import { runAllNotificationDetectors } from "@/lib/notifications-engine"
 
-// GET /api/notifications?siteId=...&role=...&userId=...
+// GET /api/notifications — Tenant- and role-scoped notifications from authenticated session
 export async function GET(request: Request) {
   try {
-    const { searchParams } = new URL(request.url)
-    const siteId = searchParams.get("siteId")
-    const role = searchParams.get("role") || "business_owner"
-    const userId = searchParams.get("userId")
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
+    const role = user.role
+    const userId = user.id
+    const siteId = user.locationId
 
     // Run proactive issue detectors (missing punch, shift conflict, weekly approval due)
     await runAllNotificationDetectors().catch((err) =>
@@ -16,12 +24,12 @@ export async function GET(request: Request) {
     )
 
     const notifications = await prisma.appNotification.findMany({
-      where: { resolved: false },
+      where: { resolved: false, businessId: user.businessId },
       orderBy: { createdAt: "desc" },
       take: 50,
     })
 
-    const isOwner = role === "business_owner" || role === "head_office"
+    const isOwner = role === "business_owner" || role === "head_office" || role === "super_admin"
     const isEmpRole = role === "employee"
 
     const filtered = notifications.filter((n) => {
@@ -76,19 +84,35 @@ export async function GET(request: Request) {
   }
 }
 
-// POST /api/notifications/read — Mark notifications as read in DB
+// POST /api/notifications — Mark tenant-scoped notifications as read in DB
 export async function POST(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
     const body = await request.json()
     const { notificationId, markAll } = body
 
+    const baseWhere: any = { businessId: user.businessId }
+    if (user.role === "manager" && user.locationId) {
+      baseWhere.siteId = user.locationId
+    } else if (user.role === "employee") {
+      baseWhere.OR = [{ recipientUserId: user.id }, { employeeId: user.id }]
+    }
+
     if (markAll) {
       await prisma.appNotification.updateMany({
+        where: baseWhere,
         data: { read: true },
       })
     } else if (notificationId) {
       await prisma.appNotification.updateMany({
-        where: { id: notificationId },
+        where: { ...baseWhere, id: notificationId },
         data: { read: true },
       })
     }

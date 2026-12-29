@@ -29,22 +29,36 @@ export async function GET(request: Request) {
     }
 
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
     let siteId = rawSiteId
-    if (user) {
-      try {
-        siteId = enforceSiteAccess(user, rawSiteId) || rawSiteId
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      siteId = enforceSiteAccess(user, rawSiteId) || rawSiteId
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const tenantSite = await prisma.location.findFirst({
+      where: { id: siteId, businessId: user.businessId },
+      select: { id: true },
+    })
+    if (!tenantSite) {
+      return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
 
     let approval = await prisma.weeklyApproval.findFirst({
-      where: { siteId, weekStart },
+      where: { businessId: user.businessId, siteId, weekStart },
     })
 
     if (!approval) {
       approval = await prisma.weeklyApproval.create({
         data: {
+          businessId: user.businessId,
           siteId,
           weekStart,
           status: "open",
@@ -58,7 +72,7 @@ export async function GET(request: Request) {
 
     // Fetch audit history for this site and week
     const auditLogs = await prisma.auditEvent.findMany({
-      where: { siteId },
+      where: { businessId: user.businessId, siteId },
       orderBy: { timestamp: "desc" },
       take: 20,
     })
@@ -87,6 +101,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
     const body = await request.json()
     const { siteId, weekStart, action, actorName, actorRole, employeeId, reason } = body
 
@@ -98,16 +119,22 @@ export async function POST(request: Request) {
     }
 
     // Site permission check
-    if (user) {
-      try {
-        enforceSiteAccess(user, siteId)
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      enforceSiteAccess(user, siteId)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const tenantSite = await prisma.location.findFirst({
+      where: { id: siteId, businessId: user.businessId },
+      select: { id: true },
+    })
+    if (!tenantSite) {
+      return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
 
     let approval = await prisma.weeklyApproval.findFirst({
-      where: { siteId, weekStart },
+      where: { businessId: user.businessId, siteId, weekStart },
     })
 
     const nowIso = new Date().toISOString()

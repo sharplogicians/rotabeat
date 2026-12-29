@@ -47,13 +47,38 @@ export default function SettingsPage() {
 
   const [settings, setSettings] = React.useState<OrgSettings>(state.orgSettings)
   const [dirty, setDirty] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+
+  const canManageSettings =
+    state.role === "business_owner" || state.role === "head_office"
 
   React.useEffect(() => {
     setSettings(state.orgSettings)
     setDirty(false)
   }, [state.orgSettings])
 
-  if (state.role !== "head_office") {
+  React.useEffect(() => {
+    if (!canManageSettings) return
+    let active = true
+    async function loadSettings() {
+      try {
+        const res = await fetch(apiUrl("/api/settings"))
+        if (!res.ok) return
+        const data = await res.json()
+        if (active && data.success && data.settings) {
+          dispatch({ type: "UPDATE_ORG_SETTINGS", settings: data.settings, actorName: actor.name })
+          setSettings(data.settings)
+          setDirty(false)
+        }
+      } catch {}
+    }
+    loadSettings()
+    return () => {
+      active = false
+    }
+  }, [canManageSettings])
+
+  if (!canManageSettings) {
     return (
       <AdminShell crumbs={[{ label: "Settings" }]}>
         <Empty>
@@ -61,8 +86,8 @@ export default function SettingsPage() {
             <EmptyMedia variant="icon">
               <Settings2 />
             </EmptyMedia>
-            <EmptyTitle>Head office access required</EmptyTitle>
-            <EmptyDescription>Only head office users can change organisation-wide settings.</EmptyDescription>
+            <EmptyTitle>Owner or Head Office access required</EmptyTitle>
+            <EmptyDescription>Only Business Owners or Head Office users can change organisation-wide settings.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </AdminShell>
@@ -74,10 +99,32 @@ export default function SettingsPage() {
     setDirty(true)
   }
 
-  function handleSave() {
-    dispatch({ type: "UPDATE_ORG_SETTINGS", settings, actorName: actor.name })
-    toast.success("Organisation settings saved")
-    setDirty(false)
+  async function handleSave() {
+    if (saving) return
+    setSaving(true)
+    try {
+      const res = await fetch(apiUrl("/api/settings"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || "Failed to save organisation settings.")
+        return
+      }
+      dispatch({
+        type: "UPDATE_ORG_SETTINGS",
+        settings: data.settings || settings,
+        actorName: actor.name,
+      })
+      toast.success("Organisation settings saved")
+      setDirty(false)
+    } catch {
+      toast.error("Could not connect to server to save settings.")
+    } finally {
+      setSaving(false)
+    }
   }
 
   function handleReset() {
@@ -296,8 +343,8 @@ export default function SettingsPage() {
             <Button variant="outline" onClick={handleReset} disabled={!dirty}>
               Discard changes
             </Button>
-            <Button onClick={handleSave} disabled={!dirty}>
-              Save settings
+            <Button onClick={handleSave} disabled={!dirty || saving}>
+              {saving ? "Saving…" : "Save settings"}
             </Button>
           </CardFooter>
         </Card>

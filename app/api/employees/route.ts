@@ -2,14 +2,16 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { hashPassword, hashPin, verifyPassword } from "@/lib/auth"
 import { getApiUser, enforceSiteAccess } from "@/lib/auth-guard"
+import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 import { sendEmailNotification } from "@/lib/email-service"
 import fs from "fs"
 import path from "path"
 
-// Helper to generate next employee number if needed
-async function generateEmployeeNumber(): Promise<string> {
+// Helper to generate next employee number scoped to a business
+async function generateEmployeeNumber(businessId?: string | null): Promise<string> {
   const allEmployees = await prisma.employee.findMany({
+    where: businessId ? { businessId } : undefined,
     select: { employeeNumber: true },
   })
   let max = 1000
@@ -22,24 +24,29 @@ async function generateEmployeeNumber(): Promise<string> {
   return `EMP-${max + 1}`
 }
 
-// GET /api/employees — List all employees (optionally filtered by siteId)
+// GET /api/employees — List tenant-scoped employees (optionally filtered by siteId)
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const rawSiteId = searchParams.get("siteId")
 
     const user = getApiUser(request)
-    let effectiveSiteId = rawSiteId
-
-    if (user) {
-      try {
-        effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
     }
 
-    const where: any = {}
+    let effectiveSiteId = rawSiteId
+
+    try {
+      effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const where: any = { businessId: user.businessId }
     if (effectiveSiteId && effectiveSiteId !== "all") {
       where.primarySiteId = effectiveSiteId
     }
@@ -89,6 +96,19 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
+    try {
+      await enforceActiveSubscription(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const body = await request.json()
     const {
       employeeNumber: inputEmpNumber,
@@ -109,8 +129,8 @@ export async function POST(request: Request) {
       pin,
     } = body
 
-    // Verify that at least one location exists before allowing employee creation
-    const totalLocations = await prisma.location.count()
+    // Verify that at least one location exists for THIS business before allowing employee creation
+    const totalLocations = await prisma.location.count({ where: { businessId: user.businessId } })
     if (totalLocations === 0) {
       return NextResponse.json(
         { success: false, message: "Location Required: No locations exist. You must create a location before adding employees." },
@@ -199,9 +219,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "An employee with this email already exists." }, { status: 400 })
     }
 
-    // Check duplicate employee name
+    // Check duplicate employee name within business
     const existingName = await prisma.employee.findFirst({
       where: {
+        businessId: user.businessId,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         status: { not: "left" },
@@ -211,10 +232,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: `An employee named "${firstName.trim()} ${lastName.trim()}" already exists.` }, { status: 400 })
     }
 
-    // Check duplicate employee phone
+    // Check duplicate employee phone within business
     if (phone && phone.trim()) {
       const existingPhone = await prisma.employee.findFirst({
-        where: { phone: phone.trim() },
+        where: { businessId: user.businessId, phone: phone.trim() },
       })
       if (existingPhone) {
         return NextResponse.json({ success: false, message: "An employee with this phone number already exists." }, { status: 400 })
@@ -229,14 +250,17 @@ export async function POST(request: Request) {
       const managerUser = await prisma.user.upsert({
         where: { email: cleanEmail },
         update: {
+          businessId: user.businessId,
           name: `${firstName.trim()} ${lastName.trim()}`,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
           role: "manager",
           passwordHash: hashedPassword,
           status: status || "active",
+          emailVerifiedAt: new Date(),
         },
         create: {
+          businessId: user.businessId,
           name: `${firstName.trim()} ${lastName.trim()}`,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
@@ -245,6 +269,7 @@ export async function POST(request: Request) {
           role: "manager",
           passwordHash: hashedPassword,
           status: status || "active",
+          emailVerifiedAt: new Date(),
           avatarInitials: `${firstName[0]}${lastName[0]}`.toUpperCase(),
         },
       })
@@ -259,13 +284,16 @@ export async function POST(request: Request) {
 
     let employeeNumber = inputEmpNumber?.trim()
     if (!employeeNumber) {
-      employeeNumber = await generateEmployeeNumber()
+      employeeNumber = await generateEmployeeNumber(user.businessId)
     } else {
-      const existingEmpNumber = await prisma.employee.findUnique({
-        where: { employeeNumber },
+      const existingEmpNumber = await prisma.employee.findFirst({
+        where: {
+          employeeNumber,
+          businessId: user.businessId,
+        },
       })
       if (existingEmpNumber) {
-        employeeNumber = await generateEmployeeNumber()
+        employeeNumber = await generateEmployeeNumber(user.businessId)
       }
     }
 
@@ -283,6 +311,7 @@ export async function POST(request: Request) {
 
     const employee = await prisma.employee.create({
       data: {
+        businessId: user.businessId,
         employeeNumber,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
@@ -862,6 +891,12 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
     const { searchParams } = new URL(request.url)
     const id = searchParams.get("id")
 
@@ -869,29 +904,31 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Employee ID is required." }, { status: 400 })
     }
 
-    const emp = await prisma.employee.findUnique({ where: { id } })
+    const emp = await prisma.employee.findFirst({
+      where: { id, businessId: user.businessId },
+    })
     if (!emp) {
       return NextResponse.json({ success: false, message: "Employee not found." }, { status: 404 })
     }
 
-    if (user) {
-      try {
-        enforceSiteAccess(user, emp.primarySiteId)
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      enforceSiteAccess(user, emp.primarySiteId)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     if (emp.jobTitle === "Site Manager") {
-      // Clear location managerId
-      await prisma.location.updateMany({
-        where: { managerId: emp.managerId || undefined },
-        data: { managerId: null },
-      })
-      // Delete user account if exists
+      // Clear location managerId ONLY when emp.managerId is defined and within same business
+      if (emp.managerId) {
+        await prisma.location.updateMany({
+          where: { businessId: user.businessId, managerId: emp.managerId },
+          data: { managerId: null },
+        })
+      }
+      // Delete user account if exists within same business
       if (emp.email) {
         await prisma.user.deleteMany({
-          where: { email: emp.email, role: "manager" },
+          where: { businessId: user.businessId, email: emp.email, role: "manager" },
         })
       }
     }
@@ -900,8 +937,9 @@ export async function DELETE(request: Request) {
 
     // Log Audit Event
     await logAuditEvent({
-      userName: user?.userName || "Admin",
-      role: user?.role,
+      businessId: user.businessId,
+      userName: user.userName || "Admin",
+      role: user.role,
       siteId: emp.primarySiteId,
       entity: "Employee",
       action: "DELETE_EMPLOYEE",

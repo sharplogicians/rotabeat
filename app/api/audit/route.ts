@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
+import { getApiUser } from "@/lib/auth-guard"
 import { logAuditEvent } from "@/lib/audit"
 import { logger } from "@/lib/logger"
 
 /**
  * GET /api/audit
- * Fetch system audit events with filtering and pagination.
+ * Fetch tenant-scoped system audit events with filtering and pagination.
  */
 export async function GET(request: Request) {
     try {
+        const user = getApiUser(request)
+        if (!user || !user.businessId) {
+            return NextResponse.json(
+                { success: false, message: "Authentication with business context required." },
+                { status: 401 }
+            )
+        }
+
         const { searchParams } = new URL(request.url)
         const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") || "50", 10)))
         const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10))
@@ -21,7 +30,9 @@ export async function GET(request: Request) {
         const dateTo = searchParams.get("dateTo")
         const search = searchParams.get("search") || searchParams.get("q")
 
-        const where: any = {}
+        const where: any = {
+            businessId: user.businessId,
+        }
 
         if (entity && entity !== "all") {
             where.entity = entity
@@ -31,7 +42,9 @@ export async function GET(request: Request) {
             where.action = action
         }
 
-        if (siteId && siteId !== "all") {
+        if (user.role === "manager" && user.locationId) {
+            where.siteId = user.locationId
+        } else if (siteId && siteId !== "all") {
             where.siteId = siteId
         }
 
@@ -119,8 +132,16 @@ export async function GET(request: Request) {
  */
 export async function POST(request: Request) {
     try {
+        const user = getApiUser(request)
+        if (!user || !user.businessId) {
+            return NextResponse.json(
+                { success: false, message: "Authentication with business context required." },
+                { status: 401 }
+            )
+        }
+
         const body = await request.json()
-        const { userName, role, siteId, entity, action, previousValue, newValue, reason, source } = body
+        const { siteId, entity, action, previousValue, newValue, reason, source } = body
 
         if (!entity || !action) {
             return NextResponse.json(
@@ -130,9 +151,10 @@ export async function POST(request: Request) {
         }
 
         const created = await logAuditEvent({
-            userName: userName || "App User",
-            role: role || "employee",
-            siteId: siteId || null,
+            businessId: user.businessId,
+            userName: user.userName || "App User",
+            role: user.role,
+            siteId: user.role === "manager" ? (user.locationId || null) : (siteId || null),
             entity,
             action,
             previousValue,

@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { InactiveLocationBanner } from "@/components/dashboard/inactive-location-banner"
+import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard"
 
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
@@ -236,6 +237,9 @@ export default function ManagerDashboardPage() {
             </Button>
           </div>
         </div>
+
+        {/* First-Time Onboarding Checklist & Trial Banner (Business Owners) */}
+        <OnboardingWizard isOwner={isOwner} />
 
         {/* Deactivated Location Warning Banner */}
         {currentSiteObj?.status === "inactive" && (

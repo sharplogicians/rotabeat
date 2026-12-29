@@ -67,27 +67,24 @@ function getPersistedSiteId(): string {
       if (match && match[1]) return decodeURIComponent(match[1].trim())
     } catch { }
   }
-  return "site-bright"
+  return ""
 }
 
 const initialState: AppState = {
   role: "business_owner",
-  currentUserId: "user-aisha",
+  currentUserId: "",
   currentSiteId: getPersistedSiteId(),
   currentWeekStart: CURRENT_WEEK_START,
-  sites: SITES,
-  users: USERS,
-  employees: EMPLOYEES,
-  shifts: ALL_SHIFTS,
-  attendance: ALL_ATTENDANCE,
-  approvals: WEEKLY_APPROVALS,
-  payrollExports: PAYROLL_EXPORTS,
-  auditLog: AUDIT_LOG,
-  rotaStatus: {
-    [rotaKey("site-bright", CURRENT_WEEK_START)]: "draft",
-    [rotaKey("site-riverside", CURRENT_WEEK_START)]: "draft",
-  },
-  kioskSiteId: "site-bright",
+  sites: [],
+  users: [],
+  employees: [],
+  shifts: [],
+  attendance: [],
+  approvals: [],
+  payrollExports: [],
+  auditLog: [],
+  rotaStatus: {},
+  kioskSiteId: "",
   orgSettings: ORG_SETTINGS,
   notifications: [],
   currentUserProfile: null,
@@ -171,12 +168,14 @@ function reducer(state: AppState, action: Action): AppState {
     case "SET_SESSION_READY":
       return { ...state, sessionReady: true }
     case "SET_ROLE": {
+      const firstSiteId = state.sites[0]?.id || state.currentSiteId || ""
+      const ownerId = state.users.find((u) => u.role === "business_owner" || u.role === "head_office")?.id || state.currentUserId
       const defaults: Record<Role, { userId: string; siteId: string }> = {
-        business_owner: { userId: "user-aisha", siteId: "site-bright" },
-        head_office: { userId: "user-aisha", siteId: "site-bright" },
-        manager: { userId: state.users.find((u) => u.role === "manager")?.id || "user-aisha", siteId: "site-bright" },
-        kiosk: { userId: state.currentUserId, siteId: state.kioskSiteId },
-        employee: { userId: state.employees[0]?.id || "", siteId: state.currentSiteId || "site-bright" },
+        business_owner: { userId: ownerId, siteId: firstSiteId },
+        head_office: { userId: ownerId, siteId: firstSiteId },
+        manager: { userId: state.users.find((u) => u.role === "manager")?.id || ownerId, siteId: firstSiteId },
+        kiosk: { userId: state.currentUserId, siteId: state.kioskSiteId || firstSiteId },
+        employee: { userId: state.employees[0]?.id || "", siteId: state.currentSiteId || firstSiteId },
       }
       const d = defaults[action.role] || { userId: state.currentUserId, siteId: state.currentSiteId }
       return { ...state, role: action.role, currentUserId: d.userId, currentSiteId: d.siteId }
@@ -831,6 +830,14 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         notifications: state.notifications.map((n) => ({ ...n, read: true })),
       }
+    case "UPDATE_ORG_SETTINGS":
+      return {
+        ...state,
+        orgSettings: {
+          ...state.orgSettings,
+          ...action.settings,
+        },
+      }
     default:
       return state
   }
@@ -861,7 +868,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 phone: loc.phone || "",
                 email: loc.email || "",
                 managerId: loc.managerId || "",
-                businessOwnerId: loc.businessOwnerId || "user-aisha",
+                businessOwnerId: loc.businessOwnerId || "",
                 timeZone: loc.timeZone || "Europe/London",
                 weekStart: (loc.weekStart as any) || "monday",
                 status: (loc.status as any) || "active",
@@ -875,16 +882,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         }
 
         // ── 2. Authoritative session from server (cookie-based) ──────────
-        // This is the ONLY source of truth. sessionStorage is used only
-        // to persist the session data for the current tab and is saved
-        // inside SET_USER_SESSION, but the server cookie always wins.
+        let authedOwnerProfile: User | null = null
         const meRes = await fetch(apiUrl("/api/auth/me"))
         if (meRes.ok) {
           const meData = await meRes.json()
           if (meData.success && meData.user) {
             const u = meData.user
             const initials = u.avatarInitials || `${u.firstName?.[0] || ""}${u.lastName?.[0] || ""}`.toUpperCase() || "US"
-            const userProfile: Partial<User> = {
+            const userProfile: User = {
               id: u.id,
               name: u.name || `${u.firstName || ""} ${u.lastName || ""}`.trim(),
               firstName: u.firstName || "",
@@ -895,6 +900,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               status: u.status || "active",
               siteIds: u.locationId ? [u.locationId] : [],
               avatarInitials: initials,
+            }
+            if (u.role === "business_owner" || u.role === "head_office") {
+              authedOwnerProfile = userProfile
             }
 
             const isOwner = u.role === "business_owner" || u.role === "head_office"
@@ -918,6 +926,21 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               siteId: effectiveSiteId,
               profile: userProfile,
             })
+
+            // Sync tenant OrgSettings
+            try {
+              const setRes = await fetch(apiUrl("/api/settings"))
+              if (setRes.ok) {
+                const setData = await setRes.json()
+                if (setData.success && setData.settings) {
+                  dispatch({
+                    type: "UPDATE_ORG_SETTINGS",
+                    settings: setData.settings,
+                    actorName: userProfile.name,
+                  })
+                }
+              }
+            } catch { }
           }
         } else {
           // Server returned non-OK (e.g. 401). Try sessionStorage as fallback
@@ -956,8 +979,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               siteIds: m.locationId ? [m.locationId] : [],
               avatarInitials: m.avatarInitials || "SM",
             }))
-            const owner = USERS[0]
-            dispatch({ type: "SET_USERS", users: [owner, ...mgrUsers] })
+            dispatch({
+              type: "SET_USERS",
+              users: authedOwnerProfile ? [authedOwnerProfile, ...mgrUsers] : mgrUsers,
+            })
           }
         }
 

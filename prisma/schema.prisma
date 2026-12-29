@@ -9,10 +9,29 @@ generator client {
 }
 
 enum Role {
+  super_admin
   business_owner
   head_office
   manager
   kiosk
+  employee
+}
+
+enum BusinessStatus {
+  pending_verification
+  trial
+  active
+  past_due
+  suspended
+  cancelled
+}
+
+enum SubscriptionStatus {
+  trial
+  active
+  past_due
+  suspended
+  cancelled
 }
 
 enum SiteStatus {
@@ -45,27 +64,134 @@ enum WeekApprovalStatus {
   exported
 }
 
-model User {
-  id             String     @id @default(cuid())
-  firstName      String?
-  lastName       String?
-  name           String
-  email          String     @unique
-  username       String?    @unique
-  passwordHash   String?
-  role           Role       @default(business_owner)
-  status         String     @default("active")
-  avatarInitials String     @default("BO")
-  sessionVersion Int        @default(0)
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+model Business {
+  id              String         @id @default(cuid())
+  name            String
+  slug            String         @unique
+  country         String         @default("UK")
+  timeZone        String         @default("Europe/London")
+  weekStart       String         @default("monday")
+  status          BusinessStatus @default(pending_verification)
+  termsAcceptedAt DateTime?
+  dpaAcceptedAt   DateTime?
+  policyVersion   String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
-  locations      Location[]
-  resetTokens    PasswordResetToken[]
+  users              User[]
+  locations          Location[]
+  kiosks             KioskDevice[]
+  employees          Employee[]
+  shifts             Shift[]
+  rotas              Rota[]
+  attendance         AttendanceRecord[]
+  approvals          WeeklyApproval[]
+  payrollExports     PayrollExport[]
+  payrollAdjustments PayrollAdjustment[]
+  warnings           EmployeeWarning[]
+  notifications      AppNotification[]
+  notificationLogs   NotificationAuditLog[]
+  auditEvents        AuditEvent[]
+  orgSettings        OrgSettings?
+  subscription       Subscription?
+  onboardingProgress OnboardingProgress?
+  usageSnapshots     UsageSnapshot[]
+}
+
+model User {
+  id              String     @id @default(cuid())
+  businessId      String?
+  business        Business?  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  firstName       String?
+  lastName        String?
+  name            String
+  email           String     @unique
+  username        String?    @unique
+  passwordHash    String?
+  role            Role       @default(business_owner)
+  status          String     @default("active")
+  avatarInitials  String     @default("BO")
+  emailVerifiedAt DateTime?
+  sessionVersion  Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  locations          Location[]
+  resetTokens        PasswordResetToken[]
+  verificationTokens EmailVerificationToken[]
+
+  @@index([businessId])
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  purpose   String    @default("verify_email") // verify_email, owner_invite
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  businessId           String             @unique
+  business             Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  planCode             String             @default("payg_standard")
+  billingModel         String             @default("payg")
+  status               SubscriptionStatus @default(trial)
+  unitPricePence       Int                @default(400) // £4.00 per active employee/month
+  minBillableEmployees Int                @default(10)
+  minMonthlyPence      Int                @default(4000) // £40.00 minimum monthly floor
+  trialEndsAt          DateTime?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+}
+
+model UsageSnapshot {
+  id              String   @id @default(cuid())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  date            String   // YYYY-MM-DD
+  activeEmployees Int      @default(0)
+  activeLocations Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  @@unique([businessId, date])
+  @@index([businessId])
+}
+
+model OnboardingProgress {
+  id                  String    @id @default(cuid())
+  businessId          String    @unique
+  business            Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  currentStep         Int       @default(1)
+  welcomeViewed       Boolean   @default(false)
+  locationAdded       Boolean   @default(false)
+  settingsConfigured  Boolean   @default(false)
+  managerAdded        Boolean   @default(false)
+  employeesAdded      Boolean   @default(false)
+  firstRotaPublished  Boolean   @default(false)
+  kioskActivated      Boolean   @default(false)
+  firstCycleCompleted Boolean   @default(false)
+  percentComplete     Int       @default(0)
+  dismissedAt         DateTime?
+  completedAt         DateTime?
+  updatedAt           DateTime  @updatedAt
 }
 
 model Location {
   id              String         @id @default(cuid())
+  businessId      String?
+  business        Business?      @relation(fields: [businessId], references: [id], onDelete: Cascade)
   businessOwnerId String
   businessOwner   User           @relation(fields: [businessOwnerId], references: [id], onDelete: Cascade)
   managerId       String?        @unique
@@ -92,11 +218,15 @@ model Location {
   rotas           Rota[]
   auditEvents     AuditEvent[]
 
+  @@unique([businessId, name])
+  @@index([businessId])
   @@index([businessOwnerId])
 }
 
 model KioskDevice {
   id               String    @id @default(cuid())
+  businessId       String?
+  business         Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   locationId       String
   location         Location  @relation(fields: [locationId], references: [id], onDelete: Cascade)
   name             String
@@ -106,12 +236,15 @@ model KioskDevice {
   registrationCode String?
   codeExpiresAt    DateTime?
 
+  @@index([businessId])
   @@index([locationId])
 }
 
 model Employee {
   id             String         @id @default(cuid())
-  employeeNumber String         @unique
+  businessId     String?
+  business       Business?      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  employeeNumber String
   firstName      String
   lastName       String
   email          String         @unique
@@ -137,29 +270,36 @@ model Employee {
   shifts         Shift[]
   attendance     AttendanceRecord[]
 
+  @@unique([businessId, employeeNumber])
+  @@index([businessId])
   @@index([primarySiteId])
 }
 
 model Shift {
-  id                 String   @id @default(cuid())
+  id                 String    @id @default(cuid())
+  businessId         String?
+  business           Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   employeeId         String
-  employee           Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee           Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   siteId             String
-  site               Location @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  site               Location  @relation(fields: [siteId], references: [id], onDelete: Cascade)
   date               String
   startTime          String
   endTime            String
-  unpaidBreakMinutes Int      @default(30)
+  unpaidBreakMinutes Int       @default(30)
   role               String
   notes              String?
-  createdAt          DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
+  @@index([businessId])
   @@index([siteId])
   @@index([employeeId])
 }
 
 model Rota {
   id          String    @id @default(cuid())
+  businessId  String?
+  business    Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   siteId      String
   site        Location  @relation(fields: [siteId], references: [id], onDelete: Cascade)
   weekStart   String
@@ -171,11 +311,14 @@ model Rota {
   updatedAt   DateTime  @updatedAt
 
   @@unique([siteId, weekStart])
+  @@index([businessId])
   @@index([siteId])
 }
 
 model AttendanceRecord {
   id                 String           @id @default(cuid())
+  businessId         String?
+  business           Business?        @relation(fields: [businessId], references: [id], onDelete: Cascade)
   employeeId         String
   employee           Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   siteId             String
@@ -199,12 +342,14 @@ model AttendanceRecord {
   events             ClockEvent[]
   audits             AttendanceAudit[]
 
+  @@index([businessId])
   @@index([siteId])
   @@index([employeeId])
 }
 
 model AttendanceAudit {
   id                 String           @id @default(cuid())
+  businessId         String?
   attendanceRecordId String
   attendanceRecord   AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
   employeeId         String
@@ -214,12 +359,14 @@ model AttendanceAudit {
   changesJson        String           @db.Text
   reason             String           @db.Text
 
+  @@index([businessId])
   @@index([attendanceRecordId])
   @@index([employeeId])
 }
 
 model ClockEvent {
   id                 String           @id @default(cuid())
+  businessId         String?
   attendanceRecordId String
   attendanceRecord   AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
   type               String
@@ -230,11 +377,14 @@ model ClockEvent {
   faceMatchScore     Float?
   faceVerified       Boolean          @default(false)
 
+  @@index([businessId])
   @@index([attendanceRecordId])
 }
 
 model WeeklyApproval {
   id                       String             @id @default(cuid())
+  businessId               String?
+  business                 Business?          @relation(fields: [businessId], references: [id], onDelete: Cascade)
   siteId                   String
   site                     Location           @relation(fields: [siteId], references: [id], onDelete: Cascade)
   weekStart                String
@@ -253,24 +403,33 @@ model WeeklyApproval {
   lastUpdatedBy            String
   lastUpdatedAt            String
 
+  @@index([businessId])
   @@index([siteId])
 }
 
 model PayrollExport {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
+  businessId        String?
+  business          Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  exportNumber      String?
   payPeriodLabel    String
   weekStart         String
-  siteIdsJson       String   @default("[]")
+  siteIdsJson       String    @default("[]")
   employeeCount     Int
   totalPayableHours Float
   generatedBy       String
   generatedAt       String
-  status            String   @default("completed")
-  csvData           String   @db.Text
+  status            String    @default("completed")
+  csvData           String    @db.Text
+
+  @@unique([businessId, exportNumber])
+  @@index([businessId])
 }
 
 model AuditEvent {
   id            String    @id @default(cuid())
+  businessId    String?
+  business      Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
   timestamp     String
   userName      String
   role          Role
@@ -283,47 +442,53 @@ model AuditEvent {
   reason        String?
   source        String
 
+  @@index([businessId])
   @@index([siteId])
 }
 
 model OrgSettings {
-  id                        String  @id @default("default")
-  orgName                   String?
-  timeZone                  String  @default("Europe/London")
-  weekStart                 String  @default("monday")
-  defaultPayPeriod          String  @default("weekly")
-  earlyClockInMinutes       Int     @default(15)
-  lateThresholdMinutes      Int     @default(5)
-  lateGracePeriodMinutes    Int     @default(5)
-  lateDeductionEnabled      Boolean @default(true)
-  rounding                  String  @default("exact")
-  breaksClocked             Boolean @default(true)
-  duplicateActionPrevention Boolean @default(true)
-  overtimeEnabled           Boolean @default(true)
-  weeklyOvertimeThreshold   Int     @default(40)
-  weeklyApprovalEmailReminder Boolean @default(true)
+  id                          String    @id @default(cuid())
+  businessId                  String?   @unique
+  business                    Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  orgName                     String?
+  timeZone                    String    @default("Europe/London")
+  weekStart                   String    @default("monday")
+  defaultPayPeriod            String    @default("weekly")
+  earlyClockInMinutes         Int       @default(15)
+  lateThresholdMinutes        Int       @default(5)
+  lateGracePeriodMinutes      Int       @default(5)
+  lateDeductionEnabled        Boolean   @default(true)
+  rounding                    String    @default("exact")
+  breaksClocked               Boolean   @default(true)
+  duplicateActionPrevention   Boolean   @default(true)
+  overtimeEnabled             Boolean   @default(true)
+  weeklyOvertimeThreshold     Int       @default(40)
+  weeklyApprovalEmailReminder Boolean   @default(true)
 }
 
 model PayrollAdjustment {
-  id                  String   @id @default(cuid())
-  attendanceRecordId  String?
-  shiftId             String?
-  employeeId          String
-  siteId              String
-  date                String
-  payType             String   @default("hourly")
-  hourlyRate          Float    @default(0)
-  scheduledHours      Float    @default(0)
-  workedHours         Float    @default(0)
-  lateMinutes         Int      @default(0)
-  deductionAmount     Float    @default(0)
-  status              String   @default("proposed") // proposed, approved, rejected
-  reviewedBy          String?
-  reviewedAt          String?
-  reviewNotes         String?  @db.Text
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                 String    @id @default(cuid())
+  businessId         String?
+  business           Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  attendanceRecordId String?
+  shiftId            String?
+  employeeId         String
+  siteId             String
+  date               String
+  payType            String    @default("hourly")
+  hourlyRate         Float     @default(0)
+  scheduledHours     Float     @default(0)
+  workedHours        Float     @default(0)
+  lateMinutes        Int       @default(0)
+  deductionAmount    Float     @default(0)
+  status             String    @default("proposed") // proposed, approved, rejected
+  reviewedBy         String?
+  reviewedAt         String?
+  reviewNotes        String?   @db.Text
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
+  @@index([businessId])
   @@index([employeeId])
   @@index([siteId])
   @@index([date])
@@ -332,6 +497,8 @@ model PayrollAdjustment {
 
 model EmployeeWarning {
   id                 String    @id @default(cuid())
+  businessId         String?
+  business           Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   employeeId         String
   attendanceRecordId String?
   shiftId            String?
@@ -344,12 +511,15 @@ model EmployeeWarning {
   acknowledgedAt     DateTime?
   createdAt          DateTime  @default(now())
 
+  @@index([businessId])
   @@index([employeeId])
   @@index([date])
 }
 
 model AppNotification {
   id              String    @id @default(cuid())
+  businessId      String?
+  business        Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   recipientRole   String    @default("management")
   recipientUserId String?
   employeeId      String?
@@ -367,6 +537,7 @@ model AppNotification {
   metaJson        String?   @db.Text
   createdAt       DateTime  @default(now())
 
+  @@index([businessId])
   @@index([siteId])
   @@index([recipientRole])
   @@index([employeeId])
@@ -374,15 +545,18 @@ model AppNotification {
 }
 
 model NotificationAuditLog {
-  id           String   @id @default(cuid())
-  type         String   // weekly_approval_reminder, etc.
-  recipient    String   // email or userId
-  siteId       String?
-  weekStart    String?
-  status       String   // SENT, FAILED
-  reason       String?  @db.Text
-  sentAt       DateTime @default(now())
+  id         String    @id @default(cuid())
+  businessId String?
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  type       String    // weekly_approval_reminder, etc.
+  recipient  String    // email or userId
+  siteId     String?
+  weekStart  String?
+  status     String    // SENT, FAILED
+  reason     String?   @db.Text
+  sentAt     DateTime  @default(now())
 
+  @@index([businessId])
   @@index([siteId])
   @@index([type])
 }

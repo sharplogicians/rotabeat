@@ -2,13 +2,22 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { hashPassword, verifyPassword } from "@/lib/auth"
 import { getApiUser } from "@/lib/auth-guard"
+import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 
-// GET /api/managers — Retrieve all Manager user accounts with assigned location
+// GET /api/managers — Retrieve tenant-scoped Manager user accounts with assigned location
 export async function GET(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
     const managers = await prisma.user.findMany({
-      where: { role: "manager" },
+      where: { role: "manager", businessId: user.businessId },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
@@ -51,6 +60,17 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    try {
+      await enforceActiveSubscription(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
     const body = await request.json()
     const { firstName, lastName, email, username, password, confirmPassword, status, locationId } = body
 
@@ -105,10 +125,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "This username is already in use." }, { status: 400 })
     }
 
-    // 6. Check unique Location assignment (if a location is selected)
+    // 6. Check unique Location assignment within tenant (if a location is selected)
     if (cleanLocationId) {
-      const existingLoc = await prisma.location.findUnique({ where: { id: cleanLocationId } })
-      if (existingLoc && existingLoc.managerId) {
+      const existingLoc = await prisma.location.findFirst({
+        where: { id: cleanLocationId, businessId: user.businessId },
+      })
+      if (!existingLoc) {
+        return NextResponse.json({
+          success: false,
+          message: "Selected location does not belong to your business.",
+        }, { status: 403 })
+      }
+      if (existingLoc.managerId) {
         return NextResponse.json({
           success: false,
           message: "This location is already assigned to another Manager.",
@@ -125,6 +153,7 @@ export async function POST(request: Request) {
     const newManager = await prisma.$transaction(async (tx) => {
       const mgr = await tx.user.create({
         data: {
+          businessId: user.businessId,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
           name: fullName,
@@ -133,6 +162,7 @@ export async function POST(request: Request) {
           passwordHash: passwordHash,
           role: "manager",
           status: status === "inactive" ? "inactive" : "active",
+          emailVerifiedAt: new Date(),
           avatarInitials: initials,
         },
         select: {
@@ -161,8 +191,9 @@ export async function POST(request: Request) {
 
     // Log Audit Event
     await logAuditEvent({
-      userName: user?.userName || "Admin",
-      role: user?.role,
+      businessId: user.businessId,
+      userName: user.userName || "Admin",
+      role: user.role,
       siteId: cleanLocationId,
       entity: "Manager",
       action: "CREATE_MANAGER",
@@ -193,6 +224,12 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
     const body = await request.json()
     const { id, firstName, lastName, email, username, isChangingPassword, currentPassword, previousPassword, password, confirmPassword, status, locationId } = body
 
@@ -200,8 +237,8 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, message: "Manager ID is required." }, { status: 400 })
     }
 
-    const existingManager = await prisma.user.findUnique({
-      where: { id },
+    const existingManager = await prisma.user.findFirst({
+      where: { id, businessId: user.businessId },
       include: { locations: true },
     })
     if (!existingManager) {
@@ -323,8 +360,9 @@ export async function PUT(request: Request) {
 
     // Log Audit Event
     await logAuditEvent({
-      userName: user?.userName || "Admin",
-      role: user?.role,
+      businessId: user.businessId,
+      userName: user.userName || "Admin",
+      role: user.role,
       siteId: cleanLocationId,
       entity: "Manager",
       action: isChangingPassword ? "CHANGE_PASSWORD" : "UPDATE_MANAGER",

@@ -14,21 +14,28 @@ function safeJsonParse<T>(val: string | null | undefined, fallback: T): T {
   }
 }
 
-// GET /api/payroll — Fetch payroll export history from DB
+// GET /api/payroll — Fetch tenant-scoped payroll export history from DB
 export async function GET(request: Request) {
   try {
     const user = getApiUser(request)
-    if (user && user.role === "employee") {
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    if (user.role === "employee") {
       return NextResponse.json(
         { success: false, message: "Access Denied: Employees cannot access payroll exports." },
         { status: 403 }
       )
     }
 
-    const isManager = user?.role === "manager"
-    const managerSiteId = user?.locationId
+    const isManager = user.role === "manager"
+    const managerSiteId = user.locationId
 
     const exports = await prisma.payrollExport.findMany({
+      where: { businessId: user.businessId },
       orderBy: { generatedAt: "desc" },
     })
 
@@ -67,7 +74,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = getApiUser(request)
-    if (user && user.role === "employee") {
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    if (user.role === "employee") {
       return NextResponse.json(
         { success: false, message: "Access Denied: Employees cannot generate payroll exports." },
         { status: 403 }
@@ -92,8 +105,20 @@ export async function POST(request: Request) {
       )
     }
 
+    // Verify all requested sites belong to this business
+    const tenantSites = await prisma.location.findMany({
+      where: { businessId: user.businessId, id: { in: siteIds } },
+      select: { id: true },
+    })
+    if (tenantSites.length !== siteIds.length) {
+      return NextResponse.json(
+        { success: false, message: "Forbidden: One or more selected sites do not belong to your business." },
+        { status: 403 }
+      )
+    }
+
     // Site Manager isolation check: Managers can only generate exports for their assigned location
-    if (user && user.role === "manager" && user.locationId) {
+    if (user.role === "manager" && user.locationId) {
       const unauthorizedSite = siteIds.find((sid) => sid !== user.locationId)
       if (unauthorizedSite) {
         return NextResponse.json(
@@ -104,14 +129,16 @@ export async function POST(request: Request) {
     }
 
     const nowIso = new Date().toISOString()
-    const expId = `EXP-${Math.floor(100 + Math.random() * 900)}`
-    const actor = user?.userName || generatedBy || "System"
-    const actorRole = (user?.role as any) || "manager"
+    const existingCount = await prisma.payrollExport.count({ where: { businessId: user.businessId } })
+    const exportNumber = `EXP-${String(existingCount + 1).padStart(4, "0")}`
+    const actor = user.userName || generatedBy || "System"
+    const actorRole = (user.role as any) || "manager"
 
     // Create payroll export record in DB
     const newExport = await prisma.payrollExport.create({
       data: {
-        id: expId,
+        businessId: user.businessId,
+        exportNumber,
         payPeriodLabel: payPeriodLabel || `Week of ${weekStart}`,
         weekStart,
         siteIdsJson: JSON.stringify(siteIds),
@@ -127,7 +154,7 @@ export async function POST(request: Request) {
     // Update status to 'exported' for each weekly approval entry
     for (const siteId of siteIds) {
       await prisma.weeklyApproval.updateMany({
-        where: { siteId, weekStart },
+        where: { businessId: user.businessId, siteId, weekStart },
         data: {
           status: "exported",
           lastUpdatedBy: actor,
@@ -137,16 +164,25 @@ export async function POST(request: Request) {
 
       // Log Audit event
       await logAuditEvent({
+        businessId: user.businessId,
         userName: actor,
         role: actorRole,
         siteId,
         entity: "PayrollExport",
         action: "EXPORT_PAYROLL",
-        newValue: `Generated payroll export ${expId} for ${siteId} (${employeeCount} employees, ${totalPayableHours} hrs)`,
+        newValue: `Generated payroll export ${exportNumber} for ${siteId} (${employeeCount} employees, ${totalPayableHours} hrs)`,
         reason: "Payroll CSV export generated",
         source: "Payroll Exports",
       })
     }
+
+    // Mark Onboarding Step 8 (firstCycleCompleted)
+    await prisma.onboardingProgress
+      .updateMany({
+        where: { businessId: user.businessId },
+        data: { firstCycleCompleted: true },
+      })
+      .catch(() => {})
 
     const formattedExport = {
       id: newExport.id,

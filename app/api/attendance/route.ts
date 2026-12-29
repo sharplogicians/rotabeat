@@ -20,17 +20,21 @@ export async function GET(request: Request) {
     const exception = searchParams.get("exception")
 
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
     let effectiveSiteId = rawSiteId
 
-    if (user) {
-      try {
-        effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
-    const where: any = {}
+    const where: any = { businessId: user.businessId }
     if (employeeId) where.employeeId = employeeId
     if (effectiveSiteId && effectiveSiteId !== "all") where.siteId = effectiveSiteId
     if (date) where.date = date
@@ -69,10 +73,11 @@ export async function GET(request: Request) {
     const empIds = [...new Set(records.map((r) => r.employeeId))]
     const dates = [...new Set(records.map((r) => r.date))]
 
-    // Find any warnings or adjustments associated with these records/employees
+    // Find any warnings or adjustments associated with these records/employees (tenant-scoped)
     const [warnings, adjustments] = await Promise.all([
       prisma.employeeWarning.findMany({
         where: {
+          businessId: user.businessId,
           OR: [
             { attendanceRecordId: { in: recordIds } },
             { employeeId: { in: empIds }, date: { in: dates } },
@@ -81,6 +86,7 @@ export async function GET(request: Request) {
       }),
       prisma.payrollAdjustment.findMany({
         where: {
+          businessId: user.businessId,
           OR: [
             { attendanceRecordId: { in: recordIds } },
             { employeeId: { in: empIds }, date: { in: dates } },

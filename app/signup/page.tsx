@@ -1,0 +1,767 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import { apiUrl } from "@/lib/api"
+import {
+  Building2,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  ArrowRight,
+  Users,
+  CalendarRange,
+  ScanFace,
+  AlertCircle,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { RotaBeatLogo, RotaBeatIcon } from "@/components/brand/rotabeat-logo"
+import { toast } from "sonner"
+
+type FieldErrors = Record<string, string>
+
+function evaluatePasswordStrength(password: string) {
+  const checks = {
+    length: password.length >= 10,
+    lower: /[a-z]/.test(password),
+    upper: /[A-Z]/.test(password),
+    numberOrSymbol: /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password),
+  }
+  const score = Object.values(checks).filter(Boolean).length
+  const label =
+    score === 0 ? "" : score <= 1 ? "Weak" : score === 2 ? "Fair" : score === 3 ? "Good" : "Strong"
+  const barColor =
+    score <= 1
+      ? "bg-rose-500"
+      : score === 2
+        ? "bg-amber-500"
+        : score === 3
+          ? "bg-blue-500"
+          : "bg-emerald-500"
+
+  return { checks, score, label, barColor, valid: score === 4 }
+}
+
+export default function SignupPage() {
+  // Form fields
+  const [businessName, setBusinessName] = React.useState("")
+  const [ownerFirstName, setOwnerFirstName] = React.useState("")
+  const [ownerLastName, setOwnerLastName] = React.useState("")
+  const [ownerEmail, setOwnerEmail] = React.useState("")
+  const [phone, setPhone] = React.useState("")
+  const [password, setPassword] = React.useState("")
+  const [confirmPassword, setConfirmPassword] = React.useState("")
+  const [timeZone, setTimeZone] = React.useState("Europe/London")
+  const [country, setCountry] = React.useState("UK")
+  const [termsAccepted, setTermsAccepted] = React.useState(false)
+  const [dpaAccepted, setDpaAccepted] = React.useState(false)
+
+  // UI state
+  const [showPassword, setShowPassword] = React.useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false)
+  const [loading, setLoading] = React.useState(false)
+  const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
+  const [formError, setFormError] = React.useState<string | null>(null)
+
+  // Post-signup confirmation state
+  const [submittedState, setSubmittedState] = React.useState<{
+    email: string
+    businessName: string
+    trialDays: number
+    warning?: string
+    devVerifyUrl?: string
+  } | null>(null)
+  const [resendLoading, setResendLoading] = React.useState(false)
+  const [resendCooldown, setResendCooldown] = React.useState(0)
+
+  const strength = React.useMemo(() => evaluatePasswordStrength(password), [password])
+
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [resendCooldown])
+
+  const clearFieldError = (field: string) => {
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev }
+        delete next[field]
+        return next
+      })
+    }
+    if (formError) setFormError(null)
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (loading) return
+
+    const nextErrors: FieldErrors = {}
+    if (businessName.trim().length < 2) {
+      nextErrors.businessName = "Business name must be at least 2 characters."
+    }
+    if (!ownerFirstName.trim()) {
+      nextErrors.ownerFirstName = "First name is required."
+    }
+    if (!ownerLastName.trim()) {
+      nextErrors.ownerLastName = "Last name is required."
+    }
+    if (!ownerEmail.trim() || !ownerEmail.includes("@")) {
+      nextErrors.ownerEmail = "Please enter a valid work email address."
+    }
+    if (!strength.valid) {
+      nextErrors.password = "Password must meet all requirements below."
+    }
+    if (password !== confirmPassword) {
+      nextErrors.confirmPassword = "Passwords do not match."
+    }
+    if (!termsAccepted) {
+      nextErrors.termsAccepted = "You must accept the Terms of Service and Privacy Policy."
+    }
+    if (!dpaAccepted) {
+      nextErrors.dpaAccepted = "You must accept the Data Processing Agreement (DPA)."
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      setFormError(Object.values(nextErrors)[0])
+      return
+    }
+
+    setLoading(true)
+    setFieldErrors({})
+    setFormError(null)
+
+    try {
+      const res = await fetch(apiUrl("/api/auth/signup"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessName: businessName.trim(),
+          ownerFirstName: ownerFirstName.trim(),
+          ownerLastName: ownerLastName.trim(),
+          ownerEmail: ownerEmail.trim().toLowerCase(),
+          phone: phone.trim() || null,
+          password,
+          confirmPassword,
+          timeZone,
+          country,
+          termsAccepted: true,
+          dpaAccepted: true,
+        }),
+      })
+
+      const data = await res.json().catch(() => null)
+
+      if (!res.ok || !data?.success) {
+        if (data?.fieldErrors && typeof data.fieldErrors === "object") {
+          setFieldErrors(data.fieldErrors)
+        }
+        const msg =
+          data?.message ||
+          (res.status === 429
+            ? "Too many signup attempts. Please wait a few minutes and try again."
+            : "Could not create your account. Please review the form and try again.")
+        setFormError(msg)
+        toast.error(msg)
+        return
+      }
+
+      toast.success("Business account created! Check your email to verify.")
+      setSubmittedState({
+        email: data.owner?.email || ownerEmail.trim().toLowerCase(),
+        businessName: data.business?.name || businessName.trim(),
+        trialDays: data.subscription?.trialDays ?? 7,
+        warning: data.warning,
+        devVerifyUrl: data.devVerifyUrl,
+      })
+      setResendCooldown(60)
+    } catch {
+      const msg = "Unable to connect to the server. Please check your connection and try again."
+      setFormError(msg)
+      toast.error(msg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleResendVerification() {
+    if (!submittedState || resendLoading || resendCooldown > 0) return
+    setResendLoading(true)
+    try {
+      const res = await fetch(apiUrl("/api/auth/resend-verification"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: submittedState.email }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        toast.error(data?.message || "Please wait before requesting another verification email.")
+        return
+      }
+      toast.success(data?.message || "Verification email resent! Please check your inbox.")
+      if (data?.devVerifyUrl) {
+        setSubmittedState((prev) => (prev ? { ...prev, devVerifyUrl: data.devVerifyUrl } : prev))
+      }
+      setResendCooldown(60)
+    } catch {
+      toast.error("Could not resend email right now. Please try again.")
+    } finally {
+      setResendLoading(false)
+    }
+  }
+
+  return (
+    <div className="grid min-h-svh lg:grid-cols-2">
+      {/* Left Column — Form or Confirmation */}
+      <div className="flex flex-col justify-between p-6 sm:p-8 md:p-12">
+        <div className="flex items-center justify-between gap-4">
+          <Link href="/" className="flex items-center gap-2.5 hover:opacity-95 transition-opacity">
+            <RotaBeatLogo size="md" priority />
+          </Link>
+          <Link
+            href="/login"
+            className="text-xs font-medium text-muted-foreground hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+          >
+            Already have an account? <span className="font-semibold text-indigo-600 dark:text-indigo-400">Log in</span>
+          </Link>
+        </div>
+
+        <div className="mx-auto flex w-full max-w-md flex-col gap-6 py-8">
+          {submittedState ? (
+            /* Post-Signup Verification Screen */
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm space-y-6">
+              <div className="size-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                <Mail className="size-6" />
+              </div>
+
+              <div className="space-y-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                  <Sparkles className="size-3" />
+                  {submittedState.trialDays}-Day Free Trial Ready
+                </span>
+                <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
+                  Verify your email address
+                </h1>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  We&apos;ve created your workspace for{" "}
+                  <strong className="text-foreground">{submittedState.businessName}</strong> and sent a verification
+                  link to <strong className="text-foreground">{submittedState.email}</strong>.
+                </p>
+              </div>
+
+              {submittedState.warning && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 p-3.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
+                  <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                  <span>{submittedState.warning}</span>
+                </div>
+              )}
+
+              {submittedState.devVerifyUrl && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 dark:bg-indigo-950/40 dark:border-indigo-900 p-3.5 space-y-2">
+                  <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+                    Local Dev Mode (SMTP not configured)
+                  </p>
+                  <p className="text-[11px] text-indigo-700/90 dark:text-indigo-300/80">
+                    Use this direct link to complete email verification locally:
+                  </p>
+                  <Link href={submittedState.devVerifyUrl} className="block">
+                    <Button size="sm" className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs">
+                      Verify Email Now (Local Dev)
+                      <ArrowRight className="size-3.5 ml-1.5" />
+                    </Button>
+                  </Link>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 p-4 space-y-2 text-xs text-muted-foreground">
+                <p className="font-semibold text-foreground">What happens next?</p>
+                <ol className="list-decimal pl-4 space-y-1">
+                  <li>Open the verification email from RotaBeat (check spam/junk if needed).</li>
+                  <li>Click the secure verification link (valid for 24 hours).</li>
+                  <li>Sign in to launch your guided onboarding checklist.</li>
+                </ol>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleResendVerification}
+                  disabled={resendLoading || resendCooldown > 0}
+                  className="w-full"
+                >
+                  <RefreshCw className={`size-4 mr-2 ${resendLoading ? "animate-spin" : ""}`} />
+                  {resendLoading
+                    ? "Sending email…"
+                    : resendCooldown > 0
+                      ? `Resend verification email (${resendCooldown}s)`
+                      : "Resend verification email"}
+                </Button>
+
+                <Link href="/login" className="w-full">
+                  <Button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white">
+                    Go to Login
+                    <ArrowRight className="size-4 ml-2" />
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            /* Signup Form */
+            <>
+              <div className="flex flex-col gap-1.5">
+                <div className="inline-flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
+                  <Sparkles className="size-3.5" />
+                  7-Day Free Trial · No Card Required
+                </div>
+                <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground mt-1">
+                  Create your business account
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  Set up your RotaBeat workspace in under 2 minutes.
+                </p>
+              </div>
+
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive flex items-start gap-2"
+                >
+                  <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} noValidate>
+                <FieldGroup className="gap-4">
+                  <Field>
+                    <FieldLabel htmlFor="businessName">Business Name</FieldLabel>
+                    <Input
+                      id="businessName"
+                      type="text"
+                      placeholder="e.g. Northern Table Hospitality Ltd"
+                      value={businessName}
+                      onChange={(e) => {
+                        setBusinessName(e.target.value)
+                        clearFieldError("businessName")
+                      }}
+                      aria-invalid={Boolean(fieldErrors.businessName)}
+                      required
+                    />
+                    {fieldErrors.businessName && (
+                      <p className="text-xs text-destructive mt-1">{fieldErrors.businessName}</p>
+                    )}
+                  </Field>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field>
+                      <FieldLabel htmlFor="ownerFirstName">First Name</FieldLabel>
+                      <Input
+                        id="ownerFirstName"
+                        type="text"
+                        autoComplete="given-name"
+                        placeholder="Aisha"
+                        value={ownerFirstName}
+                        onChange={(e) => {
+                          setOwnerFirstName(e.target.value)
+                          clearFieldError("ownerFirstName")
+                        }}
+                        aria-invalid={Boolean(fieldErrors.ownerFirstName)}
+                        required
+                      />
+                      {fieldErrors.ownerFirstName && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors.ownerFirstName}</p>
+                      )}
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="ownerLastName">Last Name</FieldLabel>
+                      <Input
+                        id="ownerLastName"
+                        type="text"
+                        autoComplete="family-name"
+                        placeholder="Khan"
+                        value={ownerLastName}
+                        onChange={(e) => {
+                          setOwnerLastName(e.target.value)
+                          clearFieldError("ownerLastName")
+                        }}
+                        aria-invalid={Boolean(fieldErrors.ownerLastName)}
+                        required
+                      />
+                      {fieldErrors.ownerLastName && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors.ownerLastName}</p>
+                      )}
+                    </Field>
+                  </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="ownerEmail">Work Email</FieldLabel>
+                    <Input
+                      id="ownerEmail"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="owner@yourbusiness.co.uk"
+                      value={ownerEmail}
+                      onChange={(e) => {
+                        setOwnerEmail(e.target.value)
+                        clearFieldError("ownerEmail")
+                      }}
+                      aria-invalid={Boolean(fieldErrors.ownerEmail)}
+                      required
+                    />
+                    {fieldErrors.ownerEmail && (
+                      <p className="text-xs text-destructive mt-1">{fieldErrors.ownerEmail}</p>
+                    )}
+                  </Field>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field>
+                      <FieldLabel htmlFor="phone">
+                        Phone <span className="text-muted-foreground font-normal">(Optional)</span>
+                      </FieldLabel>
+                      <Input
+                        id="phone"
+                        type="tel"
+                        autoComplete="tel"
+                        placeholder="+44 7700 900123"
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(e.target.value)
+                          clearFieldError("phone")
+                        }}
+                        aria-invalid={Boolean(fieldErrors.phone)}
+                      />
+                      {fieldErrors.phone && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors.phone}</p>
+                      )}
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="timeZone">Time Zone</FieldLabel>
+                      <select
+                        id="timeZone"
+                        value={timeZone}
+                        onChange={(e) => setTimeZone(e.target.value)}
+                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <option value="Europe/London">UK (Europe/London)</option>
+                        <option value="Europe/Dublin">Ireland (Europe/Dublin)</option>
+                        <option value="Europe/Paris">Central Europe (Europe/Paris)</option>
+                        <option value="UTC">UTC</option>
+                      </select>
+                    </Field>
+                  </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="password">Password</FieldLabel>
+                    <div className="relative">
+                      <Input
+                        id="password"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="At least 10 characters"
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value)
+                          clearFieldError("password")
+                        }}
+                        className="pr-10"
+                        aria-invalid={Boolean(fieldErrors.password)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        tabIndex={-1}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                        title={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </button>
+                    </div>
+
+                    {/* Password strength bar & requirements */}
+                    {password.length > 0 && (
+                      <div className="mt-2 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 grid grid-cols-4 gap-1 h-1.5">
+                            {[1, 2, 3, 4].map((step) => (
+                              <div
+                                key={step}
+                                className={`rounded-full transition-colors ${
+                                  strength.score >= step ? strength.barColor : "bg-slate-200 dark:bg-slate-800"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11px] font-medium text-muted-foreground">{strength.label}</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1 text-[11px]">
+                          {[
+                            { ok: strength.checks.length, text: "10+ characters" },
+                            { ok: strength.checks.upper, text: "Uppercase letter" },
+                            { ok: strength.checks.lower, text: "Lowercase letter" },
+                            { ok: strength.checks.numberOrSymbol, text: "Number or symbol" },
+                          ].map((rule) => (
+                            <span
+                              key={rule.text}
+                              className={`flex items-center gap-1 ${
+                                rule.ok ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+                              }`}
+                            >
+                              <Check className={`size-3 ${rule.ok ? "opacity-100" : "opacity-30"}`} />
+                              {rule.text}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {fieldErrors.password && (
+                      <p className="text-xs text-destructive mt-1">{fieldErrors.password}</p>
+                    )}
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="confirmPassword">Confirm Password</FieldLabel>
+                    <div className="relative">
+                      <Input
+                        id="confirmPassword"
+                        type={showConfirmPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="Re-enter password"
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value)
+                          clearFieldError("confirmPassword")
+                        }}
+                        className="pr-10"
+                        aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        tabIndex={-1}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                        title={showConfirmPassword ? "Hide password" : "Show password"}
+                      >
+                        {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </button>
+                    </div>
+                    {fieldErrors.confirmPassword && (
+                      <p className="text-xs text-destructive mt-1">{fieldErrors.confirmPassword}</p>
+                    )}
+                  </Field>
+
+                  {/* Required Legal Agreements (unchecked by default) */}
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <div className="flex items-start gap-2.5">
+                        <Checkbox
+                          id="termsAccepted"
+                          checked={termsAccepted}
+                          onCheckedChange={(checked) => {
+                            setTermsAccepted(Boolean(checked))
+                            clearFieldError("termsAccepted")
+                          }}
+                          className="mt-0.5"
+                        />
+                        <label
+                          htmlFor="termsAccepted"
+                          className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
+                        >
+                          I agree to the{" "}
+                          <Link
+                            href="/terms-of-service"
+                            target="_blank"
+                            className="font-medium text-indigo-600 dark:text-indigo-400 underline"
+                          >
+                            Terms of Service
+                          </Link>{" "}
+                          and{" "}
+                          <Link
+                            href="/privacy-policy"
+                            target="_blank"
+                            className="font-medium text-indigo-600 dark:text-indigo-400 underline"
+                          >
+                            Privacy Policy
+                          </Link>
+                          .
+                        </label>
+                      </div>
+                      {fieldErrors.termsAccepted && (
+                        <p className="text-xs text-destructive mt-1 pl-6">{fieldErrors.termsAccepted}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex items-start gap-2.5">
+                        <Checkbox
+                          id="dpaAccepted"
+                          checked={dpaAccepted}
+                          onCheckedChange={(checked) => {
+                            setDpaAccepted(Boolean(checked))
+                            clearFieldError("dpaAccepted")
+                          }}
+                          className="mt-0.5"
+                        />
+                        <label
+                          htmlFor="dpaAccepted"
+                          className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
+                        >
+                          I accept the{" "}
+                          <Link
+                            href="/dpa"
+                            target="_blank"
+                            className="font-medium text-indigo-600 dark:text-indigo-400 underline"
+                          >
+                            UK GDPR Data Processing Agreement (DPA)
+                          </Link>{" "}
+                          on behalf of my organisation.
+                        </label>
+                      </div>
+                      {fieldErrors.dpaAccepted && (
+                        <p className="text-xs text-destructive mt-1 pl-6">{fieldErrors.dpaAccepted}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hidden default country field kept in state for future expansion */}
+                  <input type="hidden" name="country" value={country} onChange={(e) => setCountry(e.target.value)} />
+
+                  <Button
+                    type="submit"
+                    disabled={loading}
+                    className="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
+                  >
+                    {loading ? "Creating your workspace…" : "Start 7-Day Free Trial"}
+                    {!loading && <ArrowRight className="size-4 ml-2" />}
+                  </Button>
+                </FieldGroup>
+              </form>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>RotaBeat Workforce System</span>
+          <div className="flex items-center gap-2">
+            <Link href="/terms-of-service" className="hover:text-indigo-600 underline">
+              Terms
+            </Link>
+            <span>·</span>
+            <Link href="/privacy-policy" className="hover:text-indigo-600 underline">
+              Privacy
+            </Link>
+            <span>·</span>
+            <Link href="/dpa" className="hover:text-indigo-600 underline">
+              DPA
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Column — Value Prop & Pay-As-You-Go Overview */}
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#4F46E5] via-[#4338CA] to-[#312E81] p-12 text-white lg:flex shadow-2xl">
+        <div
+          className="absolute inset-0 opacity-[0.08]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
+            backgroundSize: "36px 36px",
+          }}
+        />
+        <div className="absolute -right-16 -top-16 opacity-15 pointer-events-none">
+          <RotaBeatIcon size={340} />
+        </div>
+
+        <div className="relative z-10 flex flex-col gap-3">
+          <span className="w-fit rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-indigo-100 backdrop-blur-sm">
+            7-Day Free Trial
+          </span>
+          <h2 className="font-heading text-3xl font-extrabold tracking-tight text-white leading-tight">
+            Launch your isolated workforce portal in minutes.
+          </h2>
+          <p className="text-sm text-indigo-100/85 max-w-md leading-relaxed">
+            Every business gets its own dedicated locations, staff profiles, rotas, biometric kiosk, and payroll
+            exports — with zero setup fees.
+          </p>
+        </div>
+
+        <div className="relative z-10 flex flex-col gap-3.5 my-auto">
+          {[
+            {
+              icon: Building2,
+              title: "Multi-Branch Ready",
+              text: "Add locations, assign site managers, and oversee all branches from one owner login.",
+            },
+            {
+              icon: ScanFace,
+              title: "Biometric FaceNet Kiosk",
+              text: "Eliminate buddy punching with 128-dimensional facial verification and audit photos.",
+            },
+            {
+              icon: CalendarRange,
+              title: "Rota to Payroll in One Flow",
+              text: "Publish weekly shifts, resolve late arrivals, approve hours, and export clean CSVs.",
+            },
+          ].map((item) => (
+            <div
+              key={item.title}
+              className="flex items-start gap-3.5 rounded-xl bg-white/10 p-4 border border-white/10 backdrop-blur-md"
+            >
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/20 text-white">
+                <item.icon className="size-4" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white">{item.title}</p>
+                <p className="text-xs leading-relaxed text-indigo-100/85 mt-0.5">{item.text}</p>
+              </div>
+            </div>
+          ))}
+
+          {/* Transparent Pay-As-You-Go Summary */}
+          <div className="rounded-xl bg-white/15 p-4 border border-white/20 backdrop-blur-md mt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-100 flex items-center gap-1.5">
+                <Users className="size-3.5" />
+                Simple Pay-As-You-Go After Trial
+              </span>
+              <span className="text-xs font-bold bg-emerald-400/20 text-emerald-200 px-2 py-0.5 rounded-full">
+                £4 / active staff / mo
+              </span>
+            </div>
+            <p className="text-xs text-indigo-100/85 mt-2 leading-relaxed">
+              £40/month minimum covers up to 10 active employees. Owner &amp; Head Office accounts are free; inactive or
+              left staff are never billed.
+            </p>
+          </div>
+        </div>
+
+        <div className="relative z-10 flex items-center justify-between text-xs text-indigo-200/80 border-t border-white/10 pt-4">
+          <span className="flex items-center gap-1.5">
+            <ShieldCheck className="size-4 text-emerald-300" />
+            UK GDPR &amp; DPA 2018 Compliant
+          </span>
+          <span className="flex items-center gap-1.5">
+            <CheckCircle2 className="size-3.5 text-emerald-300" />
+            Cancel anytime
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}

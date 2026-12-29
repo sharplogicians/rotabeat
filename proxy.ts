@@ -6,13 +6,21 @@ import { apiUrl } from "@/lib/api"
 // Routes that do NOT require authentication
 const PUBLIC_ROUTES = [
   "/",
+  "/signup",
+  "/verify-email",
+  "/dpa",
   "/privacy",
   "/privacy-policy",
   "/terms",
   "/terms-of-service",
   "/api/auth/login",
+  "/api/auth/signup",
+  "/api/auth/verify-email",
+  "/api/auth/resend-verification",
   "/api/auth/reset-password",
-  "/api/audit",
+  "/api/billing/webhook",
+  "/api/billing/usage/snapshot",
+  "/api/admin/sync-db",
   "/api/attendance/action",
   "/api/attendance/status",
   "/login",
@@ -30,6 +38,7 @@ const PROTECTED_PAGE_PREFIXES = [
   "/sites",
   "/head-office",
   "/settings",
+  "/billing",
   "/payroll",
   "/approval",
   "/managers",
@@ -44,8 +53,8 @@ export function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
-  // 2. If user is visiting /login, check if they are ALREADY authenticated
-  if (pathname === "/login") {
+  // 2. If user is visiting /login or /signup, check if they are ALREADY authenticated
+  if (pathname === "/login" || pathname === "/signup") {
     const session = getSessionFromRequest(request)
     if (session) {
       const destination = session.role === "employee" ? "/attendance/clock" : "/dashboard"
@@ -56,8 +65,7 @@ export function proxy(request: NextRequest) {
 
   // 3. Allow public routes through
   if (
-    PUBLIC_ROUTES.some((route) => route !== "/" && route !== "/login" && pathname.startsWith(route)) ||
-    (request.method === "GET" && pathname.startsWith("/api/locations"))
+    PUBLIC_ROUTES.some((route) => route !== "/" && route !== "/login" && pathname.startsWith(route))
   ) {
     return NextResponse.next()
   }
@@ -105,6 +113,12 @@ export function proxy(request: NextRequest) {
   requestHeaders.set("x-user-id", session.userId)
   requestHeaders.set("x-user-role", session.role)
   requestHeaders.set("x-user-name", session.userName)
+  if (session.businessId) {
+    requestHeaders.set("x-business-id", session.businessId)
+  }
+  if (typeof session.sessionVersion === "number") {
+    requestHeaders.set("x-session-version", String(session.sessionVersion))
+  }
   if (session.locationId) {
     requestHeaders.set("x-user-site", session.locationId)
   }
@@ -131,8 +145,11 @@ export const config = {
   matcher: [
     // Match all API routes except auth login
     "/api/:path*",
-    // Match root landing page
+    // Match root landing page and auth entry pages
     "/",
+    "/login",
+    "/signup",
+    "/verify-email",
     // Match all protected pages
     "/dashboard/:path*",
     "/employees/:path*",
@@ -141,6 +158,7 @@ export const config = {
     "/sites/:path*",
     "/head-office/:path*",
     "/settings/:path*",
+    "/billing/:path*",
     "/payroll/:path*",
     "/approval/:path*",
     "/managers/:path*",

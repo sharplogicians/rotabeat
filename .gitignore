@@ -93,3 +93,4 @@ __v0_jsx-dev-runtime.ts
 *.temp
 *.bak
 .eslintcache
+/*.sql

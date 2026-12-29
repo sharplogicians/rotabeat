@@ -1,14 +1,26 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
+import { getApiUser } from "@/lib/auth-guard"
+import { enforceActiveSubscription } from "@/lib/subscription-guard"
 
-// GET /api/locations — List active locations assigned to Business Owner
+// GET /api/locations — List locations scoped to authenticated user's business
 export async function GET(request: Request) {
   try {
-    const { searchParams } = new URL(request.url)
-    const businessOwnerId = searchParams.get("businessOwnerId") || undefined
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
+    const where: any = { businessId: user.businessId }
+    if (user.role === "manager" && user.locationId) {
+      where.id = user.locationId
+    }
 
     const locations = await prisma.location.findMany({
-      where: businessOwnerId ? { businessOwnerId } : undefined,
+      where,
       include: {
         kiosks: true,
       },
@@ -25,9 +37,29 @@ export async function GET(request: Request) {
   }
 }
 
-// POST /api/locations — Add new location for Business Owner
+// POST /api/locations — Add new location for authenticated Business Owner
 export async function POST(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    if (user.role !== "business_owner" && user.role !== "head_office" && user.role !== "super_admin") {
+      return NextResponse.json(
+        { success: false, message: "Only Business Owners or Head Office can create locations." },
+        { status: 403 }
+      )
+    }
+
+    try {
+      await enforceActiveSubscription(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const body = await request.json()
     const {
       name,
@@ -38,7 +70,6 @@ export async function POST(request: Request) {
       phone,
       email,
       managerId,
-      businessOwnerId,
       status,
     } = body
 
@@ -53,28 +84,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Town/City is required." }, { status: 400 })
     }
 
-    // Unique Location name check
+    // Tenant-scoped unique Location name check
     const existingName = await prisma.location.findFirst({
-      where: { name: name.trim() },
+      where: { businessId: user.businessId, name: name.trim() },
     })
     if (existingName) {
       return NextResponse.json({ success: false, message: "A location with this name already exists." }, { status: 400 })
     }
 
-    // Unique Location phone check
+    // Tenant-scoped unique Location phone check
     if (phone && phone.trim()) {
       const existingPhone = await prisma.location.findFirst({
-        where: { phone: phone.trim() },
+        where: { businessId: user.businessId, phone: phone.trim() },
       })
       if (existingPhone) {
         return NextResponse.json({ success: false, message: "A location with this phone number already exists." }, { status: 400 })
       }
     }
 
-    // Unique Location email check
+    // Tenant-scoped unique Location email check
     if (email && email.trim()) {
       const existingEmail = await prisma.location.findFirst({
-        where: { email: email.trim() },
+        where: { businessId: user.businessId, email: email.trim() },
       })
       if (existingEmail) {
         return NextResponse.json({ success: false, message: "A location with this email address already exists." }, { status: 400 })
@@ -83,10 +114,17 @@ export async function POST(request: Request) {
 
     const cleanManagerId = managerId && managerId.trim() !== "" ? managerId.trim() : null
 
-    // Unique Manager check
+    // Unique Manager check (scoped to tenant)
     if (cleanManagerId) {
+      const mgrUser = await prisma.user.findFirst({
+        where: { id: cleanManagerId, businessId: user.businessId },
+        select: { id: true },
+      })
+      if (!mgrUser) {
+        return NextResponse.json({ success: false, message: "Selected manager does not belong to your business." }, { status: 403 })
+      }
       const existingAssignment = await prisma.location.findFirst({
-        where: { managerId: cleanManagerId },
+        where: { businessId: user.businessId, managerId: cleanManagerId },
       })
       if (existingAssignment) {
         return NextResponse.json({
@@ -98,6 +136,7 @@ export async function POST(request: Request) {
 
     const newLocation = await prisma.location.create({
       data: {
+        businessId: user.businessId,
         name: name.trim(),
         town: town.trim(),
         address: address.trim(),
@@ -107,7 +146,7 @@ export async function POST(request: Request) {
         phone: phone?.trim(),
         email: email?.trim(),
         managerId: cleanManagerId,
-        businessOwnerId: businessOwnerId || "user-aisha",
+        businessOwnerId: user.id,
         timeZone: "Europe/London",
         weekStart: "monday",
         status: status === "inactive" ? "inactive" : "active",
@@ -116,6 +155,14 @@ export async function POST(request: Request) {
         kiosks: true,
       },
     })
+
+    // Mark onboarding Step 2 (locationAdded) complete
+    await prisma.onboardingProgress
+      .updateMany({
+        where: { businessId: user.businessId },
+        data: { locationAdded: true },
+      })
+      .catch(() => {})
 
     return NextResponse.json({ success: true, location: newLocation }, { status: 201 })
   } catch (error: any) {
@@ -130,6 +177,20 @@ export async function POST(request: Request) {
 // PUT /api/locations — Update existing location & manager assignment
 export async function PUT(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    if (user.role !== "business_owner" && user.role !== "head_office" && user.role !== "super_admin") {
+      return NextResponse.json(
+        { success: false, message: "Only Business Owners or Head Office can update locations." },
+        { status: 403 }
+      )
+    }
+
     const body = await request.json()
     const {
       id,
@@ -148,7 +209,9 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, message: "Location ID is required." }, { status: 400 })
     }
 
-    const existingLoc = await prisma.location.findUnique({ where: { id } })
+    const existingLoc = await prisma.location.findFirst({
+      where: { id, businessId: user.businessId },
+    })
     if (!existingLoc) {
       return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
@@ -160,7 +223,7 @@ export async function PUT(request: Request) {
     // Unique Manager check if changing manager
     if (cleanManagerId && cleanManagerId !== existingLoc.managerId) {
       const duplicateAssignment = await prisma.location.findFirst({
-        where: { managerId: cleanManagerId, NOT: { id } },
+        where: { businessId: user.businessId, managerId: cleanManagerId, NOT: { id } },
       })
       if (duplicateAssignment) {
         return NextResponse.json({
@@ -170,30 +233,30 @@ export async function PUT(request: Request) {
       }
     }
 
-    // Unique Location name check if changing name
+    // Tenant-scoped unique Location name check if changing name
     if (name && name.trim() !== existingLoc.name) {
       const duplicateName = await prisma.location.findFirst({
-        where: { name: name.trim(), NOT: { id } },
+        where: { businessId: user.businessId, name: name.trim(), NOT: { id } },
       })
       if (duplicateName) {
         return NextResponse.json({ success: false, message: "Another location with this name already exists." }, { status: 400 })
       }
     }
 
-    // Unique Location phone check if changing phone
+    // Tenant-scoped unique Location phone check if changing phone
     if (phone && phone.trim() && phone.trim() !== existingLoc.phone) {
       const duplicatePhone = await prisma.location.findFirst({
-        where: { phone: phone.trim(), NOT: { id } },
+        where: { businessId: user.businessId, phone: phone.trim(), NOT: { id } },
       })
       if (duplicatePhone) {
         return NextResponse.json({ success: false, message: "Another location with this phone number already exists." }, { status: 400 })
       }
     }
 
-    // Unique Location email check if changing email
+    // Tenant-scoped unique Location email check if changing email
     if (email && email.trim() && email.trim() !== existingLoc.email) {
       const duplicateEmail = await prisma.location.findFirst({
-        where: { email: email.trim(), NOT: { id } },
+        where: { businessId: user.businessId, email: email.trim(), NOT: { id } },
       })
       if (duplicateEmail) {
         return NextResponse.json({ success: false, message: "Another location with this email address already exists." }, { status: 400 })
@@ -222,6 +285,7 @@ export async function PUT(request: Request) {
     if (updatedLocation.status === "inactive" && existingLoc.status !== "inactive") {
       await prisma.appNotification.create({
         data: {
+          businessId: user.businessId,
           recipientRole: "all",
           employeeName: "System",
           siteId: updatedLocation.id,
@@ -240,6 +304,7 @@ export async function PUT(request: Request) {
     } else if (updatedLocation.status === "active" && existingLoc.status === "inactive") {
       await prisma.appNotification.updateMany({
         where: {
+          businessId: user.businessId,
           siteId: updatedLocation.id,
           type: "location_deactivated",
           resolved: false,
@@ -268,6 +333,20 @@ export async function PUT(request: Request) {
 // DELETE /api/locations — Delete location and all associated data
 export async function DELETE(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+    if (user.role !== "business_owner" && user.role !== "head_office" && user.role !== "super_admin") {
+      return NextResponse.json(
+        { success: false, message: "Only Business Owners or Head Office can delete locations." },
+        { status: 403 }
+      )
+    }
+
     const { searchParams } = new URL(request.url)
     const id = searchParams.get("id")
 
@@ -275,8 +354,8 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Location ID is required." }, { status: 400 })
     }
 
-    const existingLoc = await prisma.location.findUnique({
-      where: { id },
+    const existingLoc = await prisma.location.findFirst({
+      where: { id, businessId: user.businessId },
       include: {
         employees: { select: { id: true } },
       },
@@ -288,18 +367,18 @@ export async function DELETE(request: Request) {
 
     // 1. Delete notifications related to this site
     await prisma.appNotification.deleteMany({
-      where: { siteId: id },
+      where: { businessId: user.businessId, siteId: id },
     }).catch(() => {})
 
     // 2. Delete notification audit logs related to this site
     await prisma.notificationAuditLog.deleteMany({
-      where: { siteId: id },
+      where: { businessId: user.businessId, siteId: id },
     }).catch(() => {})
 
     // 3. Delete manager user if assigned to this location
     if (existingLoc.managerId) {
-      await prisma.user.delete({
-        where: { id: existingLoc.managerId },
+      await prisma.user.deleteMany({
+        where: { id: existingLoc.managerId, businessId: user.businessId },
       }).catch(() => {})
     }
 

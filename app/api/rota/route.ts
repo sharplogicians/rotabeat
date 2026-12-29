@@ -1,19 +1,44 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
+import { getApiUser, enforceSiteAccess } from "@/lib/auth-guard"
+import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { sendRotaPublishedEmails } from "@/lib/rota-email"
 
 // GET /api/rota?siteId=...&weekStart=...
 export async function GET(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
     const { searchParams } = new URL(request.url)
-    const siteId = searchParams.get("siteId")
+    const rawSiteId = searchParams.get("siteId")
     const weekStart = searchParams.get("weekStart")
 
-    if (!siteId || !weekStart) {
+    if (!rawSiteId || !weekStart) {
       return NextResponse.json(
         { success: false, message: "siteId and weekStart are required." },
         { status: 400 }
       )
+    }
+
+    let siteId = rawSiteId
+    try {
+      siteId = enforceSiteAccess(user, rawSiteId) || rawSiteId
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const tenantSite = await prisma.location.findFirst({
+      where: { id: siteId, businessId: user.businessId },
+      select: { id: true },
+    })
+    if (!tenantSite) {
+      return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
 
     let rota = await prisma.rota.findUnique({
@@ -26,6 +51,7 @@ export async function GET(request: Request) {
       // Default auto-creation as draft
       rota = await prisma.rota.create({
         data: {
+          businessId: user.businessId,
           siteId,
           weekStart,
           status: "draft",
@@ -46,6 +72,20 @@ export async function GET(request: Request) {
 // POST /api/rota — Update Rota status (draft, published, locked)
 export async function POST(request: Request) {
   try {
+    const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
+    try {
+      await enforceActiveSubscription(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const body = await request.json()
     const { siteId, weekStart, status, createdBy } = body
 
@@ -56,7 +96,21 @@ export async function POST(request: Request) {
       )
     }
 
-    const updateData: any = { status }
+    try {
+      enforceSiteAccess(user, siteId)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const tenantSite = await prisma.location.findFirst({
+      where: { id: siteId, businessId: user.businessId },
+      select: { id: true },
+    })
+    if (!tenantSite) {
+      return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
+    }
+
+    const updateData: any = { status, businessId: user.businessId }
     if (status === "published") {
       updateData.publishedAt = new Date()
     } else if (status === "locked") {
@@ -69,17 +123,24 @@ export async function POST(request: Request) {
       },
       update: updateData,
       create: {
+        businessId: user.businessId,
         siteId,
         weekStart,
         status,
-        createdBy,
+        createdBy: createdBy || user.userName,
         ...(status === "published" ? { publishedAt: new Date() } : {}),
         ...(status === "locked" ? { lockedAt: new Date() } : {}),
       },
     })
 
-    // If rota is published, send schedule emails to employees
+    // If rota is published, mark onboarding step 6 and send schedule emails
     if (status === "published") {
+      await prisma.onboardingProgress
+        .updateMany({
+          where: { businessId: user.businessId },
+          data: { firstRotaPublished: true },
+        })
+        .catch(() => {})
       try {
         await sendRotaPublishedEmails(siteId, weekStart)
       } catch (emailErr) {

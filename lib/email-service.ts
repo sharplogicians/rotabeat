@@ -41,7 +41,7 @@ export async function sendWeeklyApprovalEmailReminder(params: EmailReminderParam
     const smtpHost = process.env.SMTP_HOST
     const smtpUser = process.env.SMTP_USER
     const smtpPass = process.env.SMTP_PASS
-    const fromEmail = process.env.EMAIL_FROM || "no-reply@rotabeat.app"
+    const fromEmail = process.env.EMAIL_FROM || "no-reply@rotabeat.com"
 
     const subject = `Weekly Timesheet Approval Due — ${siteName}`
     const htmlBody = `
@@ -160,7 +160,7 @@ export async function sendEmailNotification(params: {
             },
           })
           await transporter.sendMail({
-            from: process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat Support" <noreply@rotabeat.app>',
+            from: process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat Support" <no-reply@rotabeat.com>',
             to: params.to,
             subject: params.subject,
             html: params.html,
@@ -262,6 +262,128 @@ export async function sendPayrollAdjustmentApprovedEmail(params: {
   `
 
   return sendEmailNotification({ to: toEmail, subject, html })
+}
+
+/**
+ * Sends a branded email verification link to a newly registered Business Owner.
+ * Logs outcome to NotificationAuditLog scoped by businessId.
+ *
+ * In production, missing SMTP credentials return `{ sent: false }` so the UI can
+ * surface a retryable warning instead of silently pretending delivery succeeded.
+ */
+export async function sendVerificationEmail(params: {
+  toEmail: string
+  ownerName: string
+  businessName: string
+  rawToken: string
+  trialDays: number
+  businessId: string
+}): Promise<{ sent: boolean; simulated?: boolean; reason?: string }> {
+  const { toEmail, ownerName, businessName, rawToken, trialDays, businessId } = params
+
+  const appBase = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    "https://rotabeat.com"
+  ).replace(/\/$/, "")
+
+  const verifyUrl = `${appBase}${apiUrl("/verify-email")}?token=${encodeURIComponent(rawToken)}`
+  const subject = `Verify your email to launch ${businessName} on RotaBeat`
+
+  // Reuse official branded HTML wrapper & CID assets lazily
+  const { buildBrandedEmailHtml, getBrandEmailAssets } = await import("@/lib/automated-emails")
+  const { attachments } = getBrandEmailAssets()
+
+  const bodyHtml = `
+    <p style="margin: 0 0 14px 0; color: #334155; font-size: 15px; line-height: 1.6;">
+      Hi <strong>${ownerName}</strong>,
+    </p>
+    <p style="margin: 0 0 16px 0; color: #475569; font-size: 14px; line-height: 1.6;">
+      Welcome to <strong>RotaBeat</strong>! Your workspace for <strong>${businessName}</strong> is ready for its <strong>${trialDays}-day free trial</strong>.
+      Please verify your email address below to activate your account and begin onboarding.
+    </p>
+    <div style="text-align: center; margin: 26px 0;">
+      <a href="${verifyUrl}"
+         style="display: inline-block; background-color: #4f46e5; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 15px; padding: 13px 28px; border-radius: 10px;">
+        Verify Email &amp; Start Setup
+      </a>
+    </div>
+    <p style="margin: 0 0 10px 0; color: #64748b; font-size: 12px; line-height: 1.5;">
+      This verification link expires in <strong>24 hours</strong> and can only be used once. If the button does not work, copy and paste this link into your browser:
+    </p>
+    <p style="margin: 0 0 16px 0; word-break: break-all; color: #4f46e5; font-size: 12px;">
+      ${verifyUrl}
+    </p>
+    <p style="margin: 0; color: #94a3b8; font-size: 12px;">
+      If you did not register a RotaBeat account, you can safely ignore this email.
+    </p>
+  `
+
+  const html = buildBrandedEmailHtml({
+    title: "Verify Your Email",
+    badgeText: `${trialDays}-Day Free Trial`,
+    badgeColor: "#4f46e5",
+    badgeBg: "#eef2ff",
+    bodyHtml,
+  })
+
+  const smtpHost = process.env.SMTP_HOST
+  const smtpUser = process.env.SMTP_USER
+  const smtpPass = process.env.SMTP_PASS
+  const fromEmail =
+    process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat" <no-reply@rotabeat.com>'
+
+  let sent = false
+  let simulated = false
+  let reason = ""
+
+  if (smtpHost && smtpUser && smtpPass) {
+    try {
+      const nodemailer = await import("nodemailer")
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: Number(process.env.SMTP_PORT) || 587,
+        secure: Number(process.env.SMTP_PORT) === 465,
+        auth: { user: smtpUser, pass: smtpPass },
+      })
+      await transporter.sendMail({
+        from: fromEmail,
+        to: toEmail,
+        subject,
+        html,
+        attachments,
+      })
+      sent = true
+      reason = "Verification email dispatched via SMTP."
+    } catch (err: any) {
+      sent = false
+      reason = err?.message || "SMTP delivery failed."
+    }
+  } else if (process.env.NODE_ENV !== "production") {
+    sent = true
+    simulated = true
+    reason = `Development mode (no SMTP configured). Verification link: ${verifyUrl}`
+    console.log(`[Dev Email Verification] To: ${toEmail} | URL: ${verifyUrl}`)
+  } else {
+    sent = false
+    reason = "SMTP is not configured on the production server."
+  }
+
+  await prisma.notificationAuditLog
+    .create({
+      data: {
+        businessId,
+        type: "email_verification",
+        recipient: toEmail,
+        siteId: null,
+        weekStart: null,
+        status: sent ? "SENT" : "FAILED",
+        reason,
+      },
+    })
+    .catch(() => {})
+
+  return { sent, simulated, reason }
 }
 
 /**

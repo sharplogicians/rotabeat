@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { shiftSpanMinutes } from "@/lib/calc"
 import { getWeekStart, isoDate } from "@/lib/date-utils"
 import { getApiUser, enforceSiteAccess } from "@/lib/auth-guard"
+import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 
 // GET /api/shifts?siteId=...&weekStart=...
@@ -14,17 +15,21 @@ export async function GET(request: Request) {
     const endDate = searchParams.get("endDate")
 
     const user = getApiUser(request)
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
     let effectiveSiteId = rawSiteId
 
-    if (user) {
-      try {
-        effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      effectiveSiteId = enforceSiteAccess(user, rawSiteId === "all" ? undefined : rawSiteId) || null
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
-    const where: any = {}
+    const where: any = { businessId: user.businessId }
     if (effectiveSiteId && effectiveSiteId !== "all") where.siteId = effectiveSiteId
     if (weekStart && endDate) {
       where.date = { gte: weekStart, lte: endDate }
@@ -119,13 +124,32 @@ export async function POST(request: Request) {
       }
     }
 
+    if (!user || !user.businessId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication with business context required." },
+        { status: 401 }
+      )
+    }
+
+    try {
+      await enforceActiveSubscription(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     // Site permission check
-    if (user) {
-      try {
-        enforceSiteAccess(user, siteId)
-      } catch (err: any) {
-        if (err instanceof Response || (err && err.status)) return err
-      }
+    try {
+      enforceSiteAccess(user, siteId)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
+    const tenantSite = await prisma.location.findFirst({
+      where: { id: siteId, businessId: user.businessId },
+      select: { id: true },
+    })
+    if (!tenantSite) {
+      return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
 
     const breakMins = Number(unpaidBreakMinutes) || 0
@@ -141,8 +165,10 @@ export async function POST(request: Request) {
       )
     }
 
-    // Verify employee
-    const employee = await prisma.employee.findUnique({ where: { id: employeeId } })
+    // Verify employee belongs to this business
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, businessId: user.businessId },
+    })
     if (!employee) {
       return NextResponse.json({ success: false, message: "Employee not found." }, { status: 404 })
     }
@@ -155,6 +181,7 @@ export async function POST(request: Request) {
 
     const shift = await prisma.shift.create({
       data: {
+        businessId: user.businessId,
         employeeId,
         siteId,
         date,
@@ -201,7 +228,7 @@ export async function POST(request: Request) {
       await prisma.rota.upsert({
         where: { siteId_weekStart: { siteId, weekStart: shiftWeekStart } },
         update: { status: "draft" },
-        create: { siteId, weekStart: shiftWeekStart, status: "draft" },
+        create: { businessId: user?.businessId || null, siteId, weekStart: shiftWeekStart, status: "draft" },
       })
     } catch (rotaErr) {
       console.error("Non-blocking error updating rota status to draft on shift create:", rotaErr)

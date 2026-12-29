@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { apiUrl } from '@/lib/api'
 import { useRouter } from "next/navigation"
 import {
@@ -17,6 +18,8 @@ import {
   ArrowLeft,
   RefreshCw,
   Lock,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"
@@ -49,6 +52,13 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = React.useState(true)
   const [loading, setLoading] = React.useState(false)
 
+  // Email verification banner & resend states
+  const [verifiedBanner, setVerifiedBanner] = React.useState(false)
+  const [unverifiedEmail, setUnverifiedEmail] = React.useState<string | null>(null)
+  const [devVerifyUrl, setDevVerifyUrl] = React.useState<string | null>(null)
+  const [resendVerifyLoading, setResendVerifyLoading] = React.useState(false)
+  const [resendVerifyCooldown, setResendVerifyCooldown] = React.useState(0)
+
   // Forgot password modal states
   const [forgotOpen, setForgotOpen] = React.useState(false)
   const [forgotStep, setForgotStep] = React.useState<"email" | "code">("email")
@@ -71,6 +81,25 @@ export default function LoginPage() {
     return () => clearInterval(timer)
   }, [resendCountdown])
 
+  // Resend verification email countdown timer
+  React.useEffect(() => {
+    if (resendVerifyCooldown <= 0) return
+    const timer = setInterval(() => {
+      setResendVerifyCooldown((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [resendVerifyCooldown])
+
+  // Show verified banner if redirected from /verify-email?verified=1
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get("verified") === "1") {
+        setVerifiedBanner(true)
+      }
+    }
+  }, [])
+
   // Auto-redirect if user already has an active authenticated session
   React.useEffect(() => {
     async function checkExistingSession() {
@@ -78,7 +107,7 @@ export default function LoginPage() {
         const res = await fetch(apiUrl("/api/auth/me"))
         if (res.ok) {
           const data = await res.json()
-          if (data.authenticated && data.user) {
+          if (data.success && data.user) {
             const target = data.user.role === "employee" ? "/attendance/clock" : "/dashboard"
             router.replace(target)
           }
@@ -171,6 +200,11 @@ export default function LoginPage() {
       }
 
       if (!res.ok || !data?.success) {
+        if (res.status === 403 && data?.code === "EMAIL_NOT_VERIFIED") {
+          setUnverifiedEmail(data?.email || identifier.trim())
+        } else {
+          setUnverifiedEmail(null)
+        }
         const errorMessage =
           data?.message ||
           `Server Error (${res.status} ${res.statusText || "Internal Server Error"}). Please check server logs.`
@@ -178,6 +212,7 @@ export default function LoginPage() {
         setLoading(false)
         return
       }
+      setUnverifiedEmail(null)
 
       if (data.user) {
         if (typeof window !== "undefined") {
@@ -273,6 +308,32 @@ export default function LoginPage() {
       toast.error(exactMsg)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleResendVerificationEmail() {
+    if (!unverifiedEmail || resendVerifyLoading || resendVerifyCooldown > 0) return
+    setResendVerifyLoading(true)
+    try {
+      const res = await fetch(apiUrl("/api/auth/resend-verification"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: unverifiedEmail }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        toast.error(data?.message || "Please wait before requesting another verification email.")
+        return
+      }
+      toast.success(data?.message || "Verification email sent! Please check your inbox.")
+      if (data?.devVerifyUrl) {
+        setDevVerifyUrl(data.devVerifyUrl)
+      }
+      setResendVerifyCooldown(60)
+    } catch {
+      toast.error("Could not resend verification email. Please try again.")
+    } finally {
+      setResendVerifyLoading(false)
     }
   }
 
@@ -377,6 +438,48 @@ export default function LoginPage() {
             <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">Welcome back</h1>
             <p className="text-sm text-muted-foreground">Sign in to access your RotaBeat account.</p>
           </div>
+
+          {verifiedBanner && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-900 p-3.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
+              <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                <strong className="font-semibold">Email verified!</strong> Your 7-day free trial is active. Sign in below to begin setting up your workspace.
+              </span>
+            </div>
+          )}
+
+          {unverifiedEmail && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-900 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  Please verify your email address (<strong>{unverifiedEmail}</strong>) before signing in.
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resendVerifyLoading || resendVerifyCooldown > 0}
+                onClick={handleResendVerificationEmail}
+                className="w-full h-8 text-xs border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 hover:bg-amber-100/60"
+              >
+                <RefreshCw className={`size-3.5 mr-1.5 ${resendVerifyLoading ? "animate-spin" : ""}`} />
+                {resendVerifyLoading
+                  ? "Sending verification email…"
+                  : resendVerifyCooldown > 0
+                    ? `Resend verification email (${resendVerifyCooldown}s)`
+                    : "Resend verification email"}
+              </Button>
+              {devVerifyUrl && (
+                <Link href={devVerifyUrl} className="block">
+                  <Button size="sm" className="w-full h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white">
+                    Verify Email Now (Local Dev)
+                  </Button>
+                </Link>
+              )}
+            </div>
+          )}
 
           <Tabs value={loginType} onValueChange={handleTabChange} className="w-full">
             <TabsList className="grid w-full grid-cols-2">
@@ -495,6 +598,16 @@ export default function LoginPage() {
               </Button>
             </FieldGroup>
           </form>
+
+          <p className="text-center text-xs text-muted-foreground">
+            New to RotaBeat?{" "}
+            <Link
+              href="/signup"
+              className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              Start your 7-day free trial →
+            </Link>
+          </p>
         </div>
 
         <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -512,6 +625,13 @@ export default function LoginPage() {
               className="hover:text-indigo-600 dark:hover:text-indigo-400 underline transition-colors"
             >
               Privacy
+            </a>
+            <span>·</span>
+            <a
+              href="/dpa"
+              className="hover:text-indigo-600 dark:hover:text-indigo-400 underline transition-colors"
+            >
+              DPA
             </a>
           </div>
         </div>

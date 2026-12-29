@@ -31,6 +31,7 @@ export default function LandingPage() {
   const [openFaq, setOpenFaq] = React.useState<number | null>(null)
 
   const loginUrl = "/login"
+  const signupUrl = "/signup"
   const kioskUrl = "/kiosk"
 
   const toggleFaq = (index: number) => {
@@ -84,10 +85,19 @@ export default function LandingPage() {
             </Link>
             <Link href={loginUrl}>
               <Button
+                variant="ghost"
+                size="sm"
+                className="text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 font-semibold"
+              >
+                Log In
+              </Button>
+            </Link>
+            <Link href={signupUrl}>
+              <Button
                 size="sm"
                 className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-md shadow-indigo-500/20 px-5"
               >
-                Log In
+                Start Free Trial
                 <ArrowRight className="size-4 ml-1.5" />
               </Button>
             </Link>
@@ -95,9 +105,9 @@ export default function LandingPage() {
 
           {/* Mobile Menu Toggle */}
           <div className="flex sm:hidden items-center gap-2">
-            <Link href={loginUrl}>
+            <Link href={signupUrl}>
               <Button size="sm" className="bg-indigo-600 text-white text-xs px-3 py-1 h-8">
-                Log In
+                Free Trial
               </Button>
             </Link>
             <button
@@ -157,7 +167,12 @@ export default function LandingPage() {
               >
                 Privacy Policy
               </Link>
-              <Link href={kioskUrl} onClick={() => setMobileMenuOpen(false)} className="mt-2">
+              <Link href={loginUrl} onClick={() => setMobileMenuOpen(false)} className="mt-2">
+                <Button variant="outline" className="w-full text-xs">
+                  Log In to Workspace
+                </Button>
+              </Link>
+              <Link href={kioskUrl} onClick={() => setMobileMenuOpen(false)}>
                 <Button variant="outline" className="w-full text-xs">
                   <Tablet className="size-3.5 mr-2" />
                   Launch Tablet Kiosk
@@ -207,23 +222,32 @@ export default function LandingPage() {
 
           {/* Action CTAs */}
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link href={loginUrl} className="w-full sm:w-auto">
+            <Link href={signupUrl} className="w-full sm:w-auto">
               <Button
                 size="lg"
                 className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 py-6 text-base rounded-xl shadow-lg shadow-indigo-600/30 transition-all hover:scale-[1.02]"
               >
-                Log In to Workspace
+                Start 7-Day Free Trial
                 <ArrowRight className="size-5 ml-2" />
               </Button>
             </Link>
-            <Link href={kioskUrl} className="w-full sm:w-auto">
+            <Link href={loginUrl} className="w-full sm:w-auto">
               <Button
                 size="lg"
                 variant="outline"
                 className="w-full sm:w-auto border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold px-6 py-6 text-base rounded-xl"
               >
+                Log In to Workspace
+              </Button>
+            </Link>
+            <Link href={kioskUrl} className="w-full sm:w-auto">
+              <Button
+                size="lg"
+                variant="ghost"
+                className="w-full sm:w-auto hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold px-5 py-6 text-base rounded-xl"
+              >
                 <Tablet className="size-5 mr-2 text-indigo-600 dark:text-indigo-400" />
-                Open Tablet Kiosk
+                Tablet Kiosk
               </Button>
             </Link>
           </div>
@@ -793,26 +817,25 @@ export default function LandingPage() {
             Ready to simplify your workforce operations?
           </h2>
           <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-300 max-w-2xl mx-auto">
-            Log in to your RotaBeat dashboard to build your weekly rota, manage on-duty staff, and run payroll with total confidence.
+            Start your 7-day free trial in under two minutes, or log in to manage your branches, weekly rotas, and payroll.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link href={loginUrl} className="w-full sm:w-auto">
+            <Link href={signupUrl} className="w-full sm:w-auto">
               <Button
                 size="lg"
                 className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-9 py-6 text-base rounded-xl shadow-lg shadow-indigo-600/30"
               >
-                Log In to RotaBeat
+                Start 7-Day Free Trial
                 <ArrowRight className="size-5 ml-2" />
               </Button>
             </Link>
-            <Link href={kioskUrl} className="w-full sm:w-auto">
+            <Link href={loginUrl} className="w-full sm:w-auto">
               <Button
                 size="lg"
                 variant="outline"
                 className="w-full sm:w-auto border-slate-300 dark:border-slate-700 font-semibold px-6 py-6 text-base rounded-xl"
               >
-                <Tablet className="size-5 mr-2 text-indigo-600" />
-                Launch Tablet Kiosk
+                Log In to RotaBeat
               </Button>
             </Link>
           </div>
@@ -845,6 +868,11 @@ export default function LandingPage() {
                 Platform
               </h4>
               <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
+                <li>
+                  <Link href={signupUrl} className="hover:text-indigo-600 transition-colors font-semibold text-indigo-600 dark:text-indigo-400">
+                    Start 7-Day Free Trial
+                  </Link>
+                </li>
                 <li>
                   <Link href={loginUrl} className="hover:text-indigo-600 transition-colors">
                     Dashboard Login
@@ -885,6 +913,11 @@ export default function LandingPage() {
                   </Link>
                 </li>
                 <li>
+                  <Link href="/dpa" className="hover:text-indigo-600 transition-colors">
+                    Data Processing Agreement (DPA)
+                  </Link>
+                </li>
+                <li>
                   <span className="text-slate-400 text-[11px] block mt-2">
                     Compliant with Data Protection Act 2018
                   </span>
@@ -904,8 +937,12 @@ export default function LandingPage() {
                 Terms
               </Link>
               <span>·</span>
-              <Link href={loginUrl} className="hover:text-indigo-600 font-semibold text-indigo-600">
-                Log In →
+              <Link href="/dpa" className="hover:text-indigo-600">
+                DPA
+              </Link>
+              <span>·</span>
+              <Link href={signupUrl} className="hover:text-indigo-600 font-semibold text-indigo-600">
+                Start Free Trial →
               </Link>
             </div>
           </div>

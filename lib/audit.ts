@@ -3,6 +3,7 @@ import { Role } from "@prisma/client"
  import { apiUrl } from '@/lib/api';
 
 export interface LogAuditParams {
+  businessId?: string | null
   userName?: string | null
   role?: string | null
   siteId?: string | null
@@ -20,9 +21,11 @@ export interface LogAuditParams {
 export async function logAuditEvent(params: LogAuditParams) {
   try {
     let safeRole: Role = Role.business_owner
-    if (params.role === "manager") safeRole = Role.manager
+    if (params.role === "super_admin") safeRole = Role.super_admin
+    else if (params.role === "manager") safeRole = Role.manager
     else if (params.role === "head_office") safeRole = Role.head_office
     else if (params.role === "kiosk") safeRole = Role.kiosk
+    else if (params.role === "employee") safeRole = Role.employee
     else if (params.role === "business_owner") safeRole = Role.business_owner
 
     const prevStr = params.previousValue != null
@@ -35,6 +38,7 @@ export async function logAuditEvent(params: LogAuditParams) {
 
     return await prisma.auditEvent.create({
       data: {
+        businessId: params.businessId || null,
         timestamp: new Date().toISOString(),
         userName: params.userName || "System",
         role: safeRole,

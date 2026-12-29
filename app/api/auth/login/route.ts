@@ -23,7 +23,7 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
     assignedLocation = await prisma.location.findFirst({
       where: {
         id: preferredSiteId,
-        businessOwnerId: user.id,
+        ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
         status: "active",
       },
       select: {
@@ -38,6 +38,7 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
   if (!assignedLocation) {
     assignedLocation = await prisma.location.findFirst({
       where: {
+        ...(user.businessId ? { businessId: user.businessId } : {}),
         OR: [
           { managerId: user.id },
           { businessOwnerId: user.id },
@@ -76,17 +77,20 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
     })
   }
 
-  // Create session token
+  // Create session token with businessId & sessionVersion
   const sessionToken = createSessionToken({
     userId: user.id,
     role: user.role,
+    businessId: user.businessId ?? null,
     locationId: assignedLocation?.id ?? associatedEmployee?.primarySiteId ?? null,
     userName: user.name,
+    sessionVersion: user.sessionVersion ?? 0,
   })
 
   // Log successful login
   await prisma.auditEvent.create({
     data: {
+      businessId: user.businessId ?? null,
       timestamp: new Date().toISOString(),
       userName: user.name,
       role: user.role,
@@ -94,7 +98,7 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
       entity: "User",
       action: "LOGIN_SUCCESS",
       previousValue: null,
-      newValue: JSON.stringify({ userId: user.id, role: user.role }),
+      newValue: JSON.stringify({ userId: user.id, role: user.role, businessId: user.businessId ?? null }),
       reason: null,
       source: "web",
     },
@@ -105,6 +109,7 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
     message: `Signed in as ${user.name}`,
     user: {
       id: user.id,
+      businessId: user.businessId ?? null,
       employeeId: associatedEmployee?.id ?? null,
       name: user.name,
       email: user.email,
@@ -134,9 +139,8 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
     },
   })
 
-  // Set HttpOnly session cookie (both rotabeat_session and legacy rotaflow_session for total compatibility)
+  // Set HttpOnly session cookie
   response.headers.set("Set-Cookie", getSessionCookieHeader(sessionToken))
-  response.headers.append("Set-Cookie", `rotaflow_session=${sessionToken}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${12 * 60 * 60}`)
   if (assignedLocation?.id) {
     response.headers.append("Set-Cookie", `rotabeat_last_site=${assignedLocation.id}; Path=/; Max-Age=31536000; SameSite=Lax`)
     response.headers.append("Set-Cookie", `rotaflow_last_site=${assignedLocation.id}; Path=/; Max-Age=31536000; SameSite=Lax`)
@@ -175,6 +179,7 @@ async function handleEmployeeSuccessResponse(employee: any, secretInput: string,
   const sessionToken = createSessionToken({
     userId: employee.id,
     role: "employee",
+    businessId: employee.businessId ?? null,
     locationId: employee.primarySiteId,
     userName: `${employee.firstName} ${employee.lastName}`,
   })
@@ -182,9 +187,10 @@ async function handleEmployeeSuccessResponse(employee: any, secretInput: string,
   // Log successful employee login
   await prisma.auditEvent.create({
     data: {
+      businessId: employee.businessId ?? null,
       timestamp: new Date().toISOString(),
       userName: `${employee.firstName} ${employee.lastName}`,
-      role: "manager", // AuditEvent requires a Role enum value
+      role: "employee",
       siteId: employee.primarySiteId,
       entity: "Employee",
       action: "LOGIN_SUCCESS",
@@ -451,6 +457,7 @@ async function handleAppLoginRequest(body: any, request: Request, todayIso: stri
   const sessionToken = createSessionToken({
     userId: employee.id,
     role: "employee",
+    businessId: employee.businessId ?? null,
     locationId: employee.primarySiteId,
     userName: `${employee.firstName} ${employee.lastName}`,
   })
@@ -592,22 +599,15 @@ export async function POST(request: Request) {
         }, { status: 403 })
       }
 
-      // Verify password strictly
-      let passwordValid = false
-      if (user.passwordHash) {
-        passwordValid = await verifyPassword(secretInput, user.passwordHash)
-      } else if (secretInput === "demo-password" || secretInput === "admin") {
-        passwordValid = true
-        const newHash = await hashPassword(secretInput)
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { passwordHash: newHash },
-        }).catch(() => {})
-      }
+      // Verify password strictly (no demo-password / admin fallback)
+      const passwordValid = user.passwordHash
+        ? await verifyPassword(secretInput, user.passwordHash)
+        : false
 
       if (!passwordValid) {
         await prisma.auditEvent.create({
           data: {
+            businessId: user.businessId ?? null,
             timestamp: new Date().toISOString(),
             userName: cleanInput,
             role: user.role,
@@ -628,6 +628,16 @@ export async function POST(request: Request) {
         return NextResponse.json({
           success: false,
           message: "Your account is inactive. Please contact the administrator.",
+        }, { status: 403 })
+      }
+
+      // Gate login on verified email address
+      if (!user.emailVerifiedAt) {
+        return NextResponse.json({
+          success: false,
+          code: "EMAIL_NOT_VERIFIED",
+          email: user.email,
+          message: "Please verify your email address before signing in. Check your inbox or request a new verification link.",
         }, { status: 403 })
       }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { getApiUser } from "@/lib/auth-guard"
+import { getClearSessionCookieHeader } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
-import { apiUrl } from '@/lib/api';
 import { logger } from "@/lib/logger"
 // GET /api/auth/me — Return current authenticated user from session
 export async function GET(request: Request) {
@@ -15,11 +15,12 @@ export async function GET(request: Request) {
       )
     }
 
-    // Fetch full user data from database
+    // Fetch full user data from database (including tenant business, onboarding & subscription)
     const user = await prisma.user.findUnique({
       where: { id: authUser.id },
       select: {
         id: true,
+        businessId: true,
         name: true,
         firstName: true,
         lastName: true,
@@ -28,10 +29,66 @@ export async function GET(request: Request) {
         role: true,
         status: true,
         avatarInitials: true,
+        emailVerifiedAt: true,
+        sessionVersion: true,
+        business: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            country: true,
+            timeZone: true,
+            weekStart: true,
+            status: true,
+            subscription: {
+              select: {
+                id: true,
+                planCode: true,
+                billingModel: true,
+                status: true,
+                unitPricePence: true,
+                minBillableEmployees: true,
+                minMonthlyPence: true,
+                trialEndsAt: true,
+                currentPeriodStart: true,
+                currentPeriodEnd: true,
+              },
+            },
+            onboardingProgress: {
+              select: {
+                currentStep: true,
+                welcomeViewed: true,
+                locationAdded: true,
+                settingsConfigured: true,
+                managerAdded: true,
+                employeesAdded: true,
+                firstRotaPublished: true,
+                kioskActivated: true,
+                firstCycleCompleted: true,
+                percentComplete: true,
+                dismissedAt: true,
+                completedAt: true,
+              },
+            },
+          },
+        },
       },
     })
 
     if (user) {
+      // Enforce account status & sessionVersion revocation (e.g. after password reset)
+      if (
+        user.status !== "active" ||
+        (typeof authUser.sessionVersion === "number" && authUser.sessionVersion !== user.sessionVersion)
+      ) {
+        const res = NextResponse.json(
+          { success: false, code: "SESSION_REVOKED", message: "Session expired or revoked. Please sign in again." },
+          { status: 401 }
+        )
+        res.headers.set("Set-Cookie", getClearSessionCookieHeader())
+        return res
+      }
+
       // Check if there is a previously remembered site from cookie
       let preferredSiteId: string | null = null
       try {
@@ -49,7 +106,7 @@ export async function GET(request: Request) {
         assignedLocation = await prisma.location.findFirst({
           where: {
             id: preferredSiteId,
-            businessOwnerId: user.id,
+            ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
             status: "active",
           },
           select: {
@@ -64,6 +121,7 @@ export async function GET(request: Request) {
       if (!assignedLocation) {
         assignedLocation = await prisma.location.findFirst({
           where: {
+            ...(user.businessId ? { businessId: user.businessId } : {}),
             OR: [
               { managerId: user.id },
               { businessOwnerId: user.id },
@@ -85,6 +143,7 @@ export async function GET(request: Request) {
         success: true,
         user: {
           id: user.id,
+          businessId: user.businessId ?? null,
           name: user.name,
           firstName: user.firstName,
           lastName: user.lastName,
@@ -93,9 +152,23 @@ export async function GET(request: Request) {
           role: user.role,
           status: user.status,
           avatarInitials: user.avatarInitials,
-          locationId: locationId,
+          emailVerifiedAt: user.emailVerifiedAt,
+          locationId,
           assignedLocation,
         },
+        business: user.business
+          ? {
+              id: user.business.id,
+              name: user.business.name,
+              slug: user.business.slug,
+              country: user.business.country,
+              timeZone: user.business.timeZone,
+              weekStart: user.business.weekStart,
+              status: user.business.status,
+            }
+          : null,
+        subscription: user.business?.subscription ?? null,
+        onboardingProgress: user.business?.onboardingProgress ?? null,
       })
     }
 

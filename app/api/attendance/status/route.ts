@@ -51,14 +51,6 @@ export async function GET(request: Request) {
       }
     }
 
-    // 3. Fallback: fetch first active employee if still not found
-    if (!employee) {
-      employee = await prisma.employee.findFirst({
-        where: { status: "active" },
-        include: { primarySite: true },
-      })
-    }
-
     if (!employee) {
       return NextResponse.json(
         { success: false, message: "No active employee record found." },

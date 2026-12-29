@@ -9,6 +9,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { useAppStore } from "@/lib/store"
 import { canAccessRoute } from "@/lib/auth-guard"
 import { LocationRequiredBanner } from "@/components/shell/location-required-banner"
+import { SubscriptionBanner } from "@/components/shell/subscription-banner"
 import { toast } from "sonner"
 import Link from "next/link"
 
@@ -57,6 +58,7 @@ export function AdminShell({ crumbs, children }: { crumbs: Crumb[]; children: Re
           }
         />
         <div className="flex flex-1 flex-col gap-3 p-3 sm:gap-4 sm:p-4 md:gap-6 md:p-6 min-w-0 max-w-full overflow-x-hidden">
+          <SubscriptionBanner />
           {hasNoLocations && !isSitesPage && <LocationRequiredBanner />}
           {children}
         </div>
