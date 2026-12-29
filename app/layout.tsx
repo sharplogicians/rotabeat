@@ -1,5 +1,3 @@
-import { Analytics } from '@vercel/analytics/next'
-
 import type { Metadata, Viewport } from 'next'
 import { Manrope, Inter } from 'next/font/google'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -58,7 +56,6 @@ export default function RootLayout({
             <Toaster position="top-right" closeButton offset={{ top: "80px", right: "24px" }} richColors />
           </TooltipProvider>
         </AppStoreProvider>
-        {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>
   )

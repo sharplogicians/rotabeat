@@ -2,15 +2,26 @@ import { apiUrl } from '@/lib/api';
 import { prisma } from "@/lib/prisma"
 
 function parseSender(rawFrom?: string): { name: string; email: string } {
-  const value = (rawFrom || '"RotaBeat" <no-reply@rotabeat.com>').trim()
-  const match = value.match(/^(?:"?([^"<]+)"?\s*)?<([^>]+)>$/)
+  // Strip any accidental outer single/double quotes added by hosting env UIs
+  let value = (rawFrom || '"RotaBeat" <no-reply@rotabeat.com>').trim()
+  if (
+    (value.startsWith('"') && value.endsWith('"') && value.includes("<") && value.endsWith('>"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1).trim()
+  }
+  const match = value.match(/^(?:"?([^"<]+?)"?\s*)?<([^>\s]+)>$/)
   if (match) {
     return {
-      name: (match[1] || "RotaBeat").trim(),
+      name: (match[1] || "RotaBeat").replace(/^["']|["']$/g, "").trim() || "RotaBeat",
       email: match[2].trim(),
     }
   }
-  return { name: "RotaBeat", email: value }
+  // Fallback if only an email address was provided
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    return { name: "RotaBeat", email: value }
+  }
+  return { name: "RotaBeat", email: "no-reply@rotabeat.com" }
 }
 
 /**
@@ -429,7 +440,7 @@ export async function sendVerificationEmail(params: {
   let simulated = false
   let reason = ""
 
-  if (process.env.BREVO_API_KEY) {
+  if (process.env.BREVO_API_KEY && process.env.BREVO_API_KEY.trim()) {
     try {
       const brevoRes = await sendViaBrevoApi({
         to: toEmail,
@@ -465,7 +476,9 @@ export async function sendVerificationEmail(params: {
       reason = "Verification email dispatched via SMTP."
     } catch (err: any) {
       sent = false
-      reason = err?.message || "SMTP delivery failed."
+      reason = err?.message?.includes("EACCES")
+        ? `Host blocked SMTP (${err.message}). BREVO_API_KEY was not found in runtime env — confirm BREVO_API_KEY is saved in Publish Secrets and re-published.`
+        : (err?.message || "SMTP delivery failed.")
     }
   } else if (process.env.NODE_ENV !== "production") {
     sent = true

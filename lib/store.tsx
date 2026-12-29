@@ -851,42 +851,15 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     async function initSession() {
       try {
-        // ── 1. Fetch active/inactive locations from DB FIRST to sync site data ──
-        try {
-          const locRes = await fetch(apiUrl("/api/locations"))
-          if (locRes.ok) {
-            const locData = await locRes.json()
-            if (locData.success && Array.isArray(locData.locations)) {
-              const formattedSites: Site[] = locData.locations.map((loc: any) => ({
-                id: loc.id,
-                name: loc.name,
-                town: loc.town,
-                address: loc.address || "",
-                city: loc.city || loc.town || "",
-                postalCode: loc.postalCode || "",
-                country: loc.country || "UK",
-                phone: loc.phone || "",
-                email: loc.email || "",
-                managerId: loc.managerId || "",
-                businessOwnerId: loc.businessOwnerId || "",
-                timeZone: loc.timeZone || "Europe/London",
-                weekStart: (loc.weekStart as any) || "monday",
-                status: (loc.status as any) || "active",
-                kiosks: loc.kiosks || [],
-              }))
-              dispatch({ type: "SET_SITES", sites: formattedSites })
-            }
-          }
-        } catch (err) {
-          console.error("Failed to sync locations from DB:", err)
-        }
-
-        // ── 2. Authoritative session from server (cookie-based) ──────────
+        // ── 1. Authoritative session from server FIRST (avoids 401 noise on public pages) ──
         let authedOwnerProfile: User | null = null
+        let isAuthenticated = false
+
         const meRes = await fetch(apiUrl("/api/auth/me"))
         if (meRes.ok) {
           const meData = await meRes.json()
           if (meData.success && meData.user) {
+            isAuthenticated = true
             const u = meData.user
             const initials = u.avatarInitials || `${u.firstName?.[0] || ""}${u.lastName?.[0] || ""}`.toUpperCase() || "US"
             const userProfile: User = {
@@ -903,6 +876,36 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             }
             if (u.role === "business_owner" || u.role === "head_office") {
               authedOwnerProfile = userProfile
+            }
+
+            // ── 2. Fetch tenant locations before dispatching session so active site resolves cleanly ──
+            try {
+              const locRes = await fetch(apiUrl("/api/locations"))
+              if (locRes.ok) {
+                const locData = await locRes.json()
+                if (locData.success && Array.isArray(locData.locations)) {
+                  const formattedSites: Site[] = locData.locations.map((loc: any) => ({
+                    id: loc.id,
+                    name: loc.name,
+                    town: loc.town,
+                    address: loc.address || "",
+                    city: loc.city || loc.town || "",
+                    postalCode: loc.postalCode || "",
+                    country: loc.country || "UK",
+                    phone: loc.phone || "",
+                    email: loc.email || "",
+                    managerId: loc.managerId || "",
+                    businessOwnerId: loc.businessOwnerId || "",
+                    timeZone: loc.timeZone || "Europe/London",
+                    weekStart: (loc.weekStart as any) || "monday",
+                    status: (loc.status as any) || "active",
+                    kiosks: loc.kiosks || [],
+                  }))
+                  dispatch({ type: "SET_SITES", sites: formattedSites })
+                }
+              }
+            } catch (err) {
+              console.error("Failed to sync locations from DB:", err)
             }
 
             const isOwner = u.role === "business_owner" || u.role === "head_office"
@@ -942,56 +945,41 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               }
             } catch { }
           }
-        } else {
-          // Server returned non-OK (e.g. 401). Try sessionStorage as fallback
-          // for a degraded offline experience, but this is NOT authoritative.
-          const savedRole = (sessionStorage.getItem("rotabeat_user_role") || sessionStorage.getItem("rotaflow_user_role")) as Role | null
-          const savedUserId = sessionStorage.getItem("rotabeat_user_id") || sessionStorage.getItem("rotaflow_user_id")
-          const savedSiteId = sessionStorage.getItem("rotabeat_current_site_id") || sessionStorage.getItem("rotaflow_current_site_id")
-          const savedProfileStr = sessionStorage.getItem("rotabeat_user_profile") || sessionStorage.getItem("rotaflow_user_profile")
-          const savedProfile = savedProfileStr ? JSON.parse(savedProfileStr) : null
-
-          if (savedUserId && savedRole) {
-            dispatch({
-              type: "SET_USER_SESSION",
-              userId: savedUserId,
-              role: savedRole,
-              siteId: savedSiteId,
-              profile: savedProfile,
-            })
-          }
         }
 
-        // ── 3. Fetch managers from DB to sync users list ─────────────────
-        const mgrRes = await fetch(apiUrl("/api/managers"))
-        if (mgrRes.ok) {
-          const mgrData = await mgrRes.json()
-          if (mgrData.success && Array.isArray(mgrData.managers)) {
-            const mgrUsers: User[] = mgrData.managers.map((m: any) => ({
-              id: m.id,
-              firstName: m.firstName,
-              lastName: m.lastName,
-              name: m.name || `${m.firstName} ${m.lastName}`,
-              email: m.email,
-              username: m.username,
-              role: "manager",
-              status: m.status,
-              siteIds: m.locationId ? [m.locationId] : [],
-              avatarInitials: m.avatarInitials || "SM",
-            }))
-            dispatch({
-              type: "SET_USERS",
-              users: authedOwnerProfile ? [authedOwnerProfile, ...mgrUsers] : mgrUsers,
-            })
+        // Only fetch tenant operational lists when authenticated
+        if (isAuthenticated) {
+          // ── 3. Fetch managers from DB to sync users list ─────────────────
+          const mgrRes = await fetch(apiUrl("/api/managers"))
+          if (mgrRes.ok) {
+            const mgrData = await mgrRes.json()
+            if (mgrData.success && Array.isArray(mgrData.managers)) {
+              const mgrUsers: User[] = mgrData.managers.map((m: any) => ({
+                id: m.id,
+                firstName: m.firstName,
+                lastName: m.lastName,
+                name: m.name || `${m.firstName} ${m.lastName}`,
+                email: m.email,
+                username: m.username,
+                role: "manager",
+                status: m.status,
+                siteIds: m.locationId ? [m.locationId] : [],
+                avatarInitials: m.avatarInitials || "SM",
+              }))
+              dispatch({
+                type: "SET_USERS",
+                users: authedOwnerProfile ? [authedOwnerProfile, ...mgrUsers] : mgrUsers,
+              })
+            }
           }
-        }
 
-        // ── 4. Fetch employees from DB ──────────────────────────────────
-        const empRes = await fetch(apiUrl("/api/employees?siteId=all"))
-        if (empRes.ok) {
-          const empData = await empRes.json()
-          if (empData.success && Array.isArray(empData.employees)) {
-            dispatch({ type: "SET_EMPLOYEES", employees: empData.employees })
+          // ── 4. Fetch employees from DB ──────────────────────────────────
+          const empRes = await fetch(apiUrl("/api/employees?siteId=all"))
+          if (empRes.ok) {
+            const empData = await empRes.json()
+            if (empData.success && Array.isArray(empData.employees)) {
+              dispatch({ type: "SET_EMPLOYEES", employees: empData.employees })
+            }
           }
         }
       } catch (err) {
