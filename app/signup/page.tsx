@@ -324,7 +324,7 @@ export default function SignupPage() {
               <div className="flex flex-col gap-1.5">
                 <div className="inline-flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
                   <Sparkles className="size-3.5" />
-                  7-Day Free Trial · No Card Required
+                  7-Day Free Trial
                 </div>
                 <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground mt-1">
                   Create your business account
@@ -501,9 +501,8 @@ export default function SignupPage() {
                             {[1, 2, 3, 4].map((step) => (
                               <div
                                 key={step}
-                                className={`rounded-full transition-colors ${
-                                  strength.score >= step ? strength.barColor : "bg-slate-200 dark:bg-slate-800"
-                                }`}
+                                className={`rounded-full transition-colors ${strength.score >= step ? strength.barColor : "bg-slate-200 dark:bg-slate-800"
+                                  }`}
                               />
                             ))}
                           </div>
@@ -518,9 +517,8 @@ export default function SignupPage() {
                           ].map((rule) => (
                             <span
                               key={rule.text}
-                              className={`flex items-center gap-1 ${
-                                rule.ok ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
-                              }`}
+                              className={`flex items-center gap-1 ${rule.ok ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+                                }`}
                             >
                               <Check className={`size-3 ${rule.ok ? "opacity-100" : "opacity-30"}`} />
                               {rule.text}
