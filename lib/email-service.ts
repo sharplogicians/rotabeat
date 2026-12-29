@@ -1,5 +1,69 @@
- import { apiUrl } from '@/lib/api';
+import { apiUrl } from '@/lib/api';
 import { prisma } from "@/lib/prisma"
+
+function parseSender(rawFrom?: string): { name: string; email: string } {
+  const value = (rawFrom || '"RotaBeat" <no-reply@rotabeat.com>').trim()
+  const match = value.match(/^(?:"?([^"<]+)"?\s*)?<([^>]+)>$/)
+  if (match) {
+    return {
+      name: (match[1] || "RotaBeat").trim(),
+      email: match[2].trim(),
+    }
+  }
+  return { name: "RotaBeat", email: value }
+}
+
+/**
+ * Dispatches transactional email over HTTPS (port 443) via Brevo's REST API.
+ * Used on hosts like GoDaddy App Hosting where outbound SMTP ports (25/465/587)
+ * are blocked by container firewall rules (`EACCES`).
+ */
+async function sendViaBrevoApi(params: {
+  to: string
+  subject: string
+  html: string
+  from?: string
+}): Promise<{ ok: boolean; message?: string }> {
+  const apiKey = process.env.BREVO_API_KEY?.trim()
+  if (!apiKey) {
+    return { ok: false, message: "BREVO_API_KEY not configured." }
+  }
+
+  const appBase = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    "https://rotabeat.com"
+  ).replace(/\/$/, "")
+
+  // Replace CID image references with public HTTPS brand asset URLs for clean rendering
+  const htmlContent = params.html
+    .replace(/cid:rotabeat-logo/g, `${appBase}/brand/rotabeat-logo-trimmed.png`)
+    .replace(/cid:rotabeat-icon/g, `${appBase}/brand/rotabeat-icon-trimmed.png`)
+
+  const sender = parseSender(params.from || process.env.SMTP_FROM || process.env.EMAIL_FROM)
+
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "content-type": "application/json",
+      "api-key": apiKey,
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: params.to }],
+      subject: params.subject,
+      htmlContent,
+    }),
+  })
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText)
+    return { ok: false, message: `Brevo API (${res.status}): ${errText}` }
+  }
+
+  return { ok: true, message: "Dispatched via Brevo HTTPS API." }
+}
 
 export interface EmailReminderParams {
   toEmail: string
@@ -75,7 +139,21 @@ export async function sendWeeklyApprovalEmailReminder(params: EmailReminderParam
     let sentSuccess = false
     let failureReason = ""
 
-    if (smtpHost && smtpUser && smtpPass) {
+    if (process.env.BREVO_API_KEY) {
+      try {
+        const brevoRes = await sendViaBrevoApi({
+          to: toEmail,
+          subject,
+          html: htmlBody,
+          from: fromEmail,
+        })
+        sentSuccess = brevoRes.ok
+        failureReason = brevoRes.ok ? "" : (brevoRes.message || "Brevo API delivery failed.")
+      } catch (err: any) {
+        sentSuccess = false
+        failureReason = err.message
+      }
+    } else if (smtpHost && smtpUser && smtpPass) {
       // Custom SMTP send or Nodemailer if installed
       try {
         const nodemailer = await import("nodemailer").catch(() => null)
@@ -145,6 +223,20 @@ export async function sendEmailNotification(params: {
   }>
 }): Promise<{ success: boolean; message?: string }> {
   try {
+    if (process.env.BREVO_API_KEY) {
+      const brevoRes = await sendViaBrevoApi({
+        to: params.to,
+        subject: params.subject,
+        html: params.html,
+      })
+      if (brevoRes.ok) {
+        console.log(`[Email Dispatched via Brevo API] To: ${params.to} | Subject: ${params.subject}`)
+        return { success: true }
+      }
+      console.warn("Brevo API dispatch warning:", brevoRes.message)
+      return { success: false, message: brevoRes.message }
+    }
+
     const smtpHost = process.env.SMTP_HOST
     if (smtpHost && process.env.SMTP_USER) {
       try {
@@ -337,7 +429,23 @@ export async function sendVerificationEmail(params: {
   let simulated = false
   let reason = ""
 
-  if (smtpHost && smtpUser && smtpPass) {
+  if (process.env.BREVO_API_KEY) {
+    try {
+      const brevoRes = await sendViaBrevoApi({
+        to: toEmail,
+        subject,
+        html,
+        from: fromEmail,
+      })
+      sent = brevoRes.ok
+      reason = brevoRes.ok
+        ? "Verification email dispatched via Brevo HTTPS API."
+        : (brevoRes.message || "Brevo HTTPS API delivery failed.")
+    } catch (err: any) {
+      sent = false
+      reason = err?.message || "Brevo HTTPS API delivery failed."
+    }
+  } else if (smtpHost && smtpUser && smtpPass) {
     try {
       const nodemailer = await import("nodemailer")
       const transporter = nodemailer.createTransport({
