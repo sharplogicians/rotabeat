@@ -141,15 +141,32 @@ export default function BillingPage() {
   }, [canManageBilling])
 
   React.useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search)
-      const checkout = params.get("checkout")
-      if (checkout === "success" || checkout === "cancelled") {
-        setCheckoutBanner(checkout)
+    async function init() {
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search)
+        const checkout = params.get("checkout")
+        const sessionId = params.get("session_id")
+        if (checkout === "success" || checkout === "cancelled") {
+          setCheckoutBanner(checkout)
+        }
+        if (checkout === "success" && sessionId && canManageBilling) {
+          try {
+            const verifyRes = await fetch(apiUrl("/api/billing/verify-session"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sessionId }),
+            })
+            const verifyData = await verifyRes.json().catch(() => null)
+            if (verifyRes.ok && verifyData?.success) {
+              toast.success("Pay-As-You-Go subscription activated!")
+            }
+          } catch {}
+        }
       }
+      await loadBilling()
     }
-    loadBilling()
-  }, [loadBilling])
+    init()
+  }, [loadBilling, canManageBilling])
 
   async function handleStartCheckout() {
     if (checkoutLoading) return
