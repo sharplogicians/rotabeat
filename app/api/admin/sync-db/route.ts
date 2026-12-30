@@ -371,6 +371,7 @@ export async function GET(request: Request) {
     }
 
     // Backfill businessId = 'biz-northern-table' where NULL across all tenant tables
+    // (Skip super_admin users — they intentionally have businessId = NULL.)
     const backfillTables = [
       "User",
       "Location",
@@ -393,10 +394,16 @@ export async function GET(request: Request) {
 
     let totalRowsBackfilled = 0
     for (const tbl of backfillTables) {
-      const updated = await prisma.$executeRawUnsafe(
-        `UPDATE \`${tbl}\` SET \`businessId\` = ? WHERE \`businessId\` IS NULL`,
-        DEFAULT_BUSINESS_ID
-      )
+      const updated =
+        tbl === "User" || tbl === "AuditEvent"
+          ? await prisma.$executeRawUnsafe(
+              `UPDATE \`${tbl}\` SET \`businessId\` = ? WHERE \`businessId\` IS NULL AND \`role\` != 'super_admin'`,
+              DEFAULT_BUSINESS_ID
+            )
+          : await prisma.$executeRawUnsafe(
+              `UPDATE \`${tbl}\` SET \`businessId\` = ? WHERE \`businessId\` IS NULL`,
+              DEFAULT_BUSINESS_ID
+            )
       if (Number(updated) > 0) {
         totalRowsBackfilled += Number(updated)
         details.push(`Backfilled ${updated} row(s) in ${tbl} -> ${DEFAULT_BUSINESS_ID}`)

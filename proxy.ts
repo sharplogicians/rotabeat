@@ -21,6 +21,7 @@ const PUBLIC_ROUTES = [
   "/api/billing/webhook",
   "/api/billing/usage/snapshot",
   "/api/admin/sync-db",
+  "/api/admin/setup-super-admin",
   "/api/attendance/action",
   "/api/attendance/status",
   "/login",
