@@ -234,7 +234,7 @@ export default function SitesPage() {
                 <li>All scheduled shifts and published rotas</li>
                 <li>All attendance records and clock events</li>
                 <li>All weekly approvals and unresolved exceptions</li>
-                <li>All registered tablet kiosk devices</li>
+                <li>All linked device records</li>
               </ul>
             </AlertDialogDescription>
           </AlertDialogHeader>

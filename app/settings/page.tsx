@@ -175,7 +175,7 @@ export default function SettingsPage() {
         <Card>
           <CardHeader>
             <CardTitle>Time tracking</CardTitle>
-            <CardDescription>Rules applied when employees clock in and out at the kiosk.</CardDescription>
+            <CardDescription>Rules applied when employees clock in and out using the RotaBeat app.</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
@@ -233,7 +233,7 @@ export default function SettingsPage() {
               <Field orientation="horizontal">
                 <div className="flex flex-col gap-0.5">
                   <FieldLabel htmlFor="breaks-clocked">Breaks must be clocked</FieldLabel>
-                  <FieldDescription>Require employees to start/end breaks at the kiosk.</FieldDescription>
+                  <FieldDescription>Require employees to start/end breaks in the app.</FieldDescription>
                 </div>
                 <Switch
                   id="breaks-clocked"

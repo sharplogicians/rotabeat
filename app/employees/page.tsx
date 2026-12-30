@@ -262,7 +262,7 @@ export default function EmployeesPage() {
             Employees
           </h1>
           <p className="text-sm text-muted-foreground">
-            Manage employee records, pay setup and kiosk access across your
+            Manage employee records, pay setup and app access across your
             locations.
           </p>
         </div>
@@ -388,7 +388,7 @@ export default function EmployeesPage() {
                   <TableHead>Pay type</TableHead>
                   <TableHead>
                     <div className="flex items-center gap-1.5">
-                      <span>Kiosk PIN</span>
+                      <span>App PIN</span>
                       <button
                         type="button"
                         className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors focus:outline-none"

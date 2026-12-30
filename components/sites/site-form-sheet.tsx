@@ -391,7 +391,7 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
                 <li>All shifts, rotas, and schedules</li>
                 <li>All attendance records and clock events</li>
                 <li>All weekly approvals and unresolved exceptions</li>
-                <li>All registered tablet kiosk devices</li>
+                <li>All linked device records</li>
               </ul>
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -12,14 +12,12 @@ import {
   Building2,
   CreditCard,
   Settings,
-  Tablet,
   Clock,
   UserCheck,
 } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -156,19 +154,6 @@ export function AppSidebar() {
           </>
         )}
       </SidebarContent>
-
-      {!isEmployee && (
-        <SidebarFooter className="border-t border-sidebar-border">
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton render={<Link href="/kiosk" />} tooltip="Open kiosk">
-                <Tablet />
-                <span>Open Kiosk</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarFooter>
-      )}
     </Sidebar>
   )
 }

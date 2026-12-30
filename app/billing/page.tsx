@@ -478,7 +478,7 @@ export default function BillingPage() {
 
                     <div className="flex items-center justify-between p-3.5">
                       <div>
-                        <p className="font-medium">Branches, Kiosk &amp; Admin Accounts</p>
+                        <p className="font-medium">Branches, Clock-In App &amp; Admin Accounts</p>
                         <p className="text-xs text-muted-foreground">
                           Unlimited locations, biometric clock-in, and Owner/Head Office logins
                         </p>

@@ -94,9 +94,9 @@ function buildStepsPayload(progress: {
     {
       step: 7,
       key: "kioskActivated",
-      title: "Activate kiosk & clock-in",
-      description: "Open the tablet kiosk or staff portal and record your first clock-in.",
-      href: "/kiosk",
+      title: "Record first employee clock-in",
+      description: "Have an employee sign in on the RotaBeat app with email and PIN to record their first clock-in.",
+      href: "/attendance",
       optional: false,
       completed: progress.kioskActivated,
     },

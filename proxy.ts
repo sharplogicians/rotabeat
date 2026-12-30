@@ -25,7 +25,6 @@ const PUBLIC_ROUTES = [
   "/api/attendance/action",
   "/api/attendance/status",
   "/login",
-  "/kiosk",
   "/_next",
   "/favicon.ico",
 ]

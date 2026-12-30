@@ -953,7 +953,7 @@ export default function SignupPage() {
             Launch your isolated workforce portal in minutes.
           </h2>
           <p className="text-sm text-indigo-100/85 max-w-md leading-relaxed">
-            Every business gets its own dedicated locations, staff profiles, rotas, biometric kiosk, and payroll
+            Every business gets its own dedicated locations, staff profiles, rotas, biometric clock-in app, and payroll
             exports — with zero setup fees.
           </p>
         </div>
@@ -967,7 +967,7 @@ export default function SignupPage() {
             },
             {
               icon: ScanFace,
-              title: "Biometric FaceNet Kiosk",
+              title: "Biometric FaceNet Clock-In App",
               text: "Eliminate buddy punching with 128-dimensional facial verification and audit photos.",
             },
             {

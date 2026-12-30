@@ -13,7 +13,7 @@ import {
   Users,
   Building2,
   FileSpreadsheet,
-  Tablet,
+  Smartphone,
   Check,
   ChevronDown,
   Menu,
@@ -32,7 +32,6 @@ export default function LandingPage() {
 
   const loginUrl = "/login"
   const signupUrl = "/signup"
-  const kioskUrl = "/kiosk"
 
   const toggleFaq = (index: number) => {
     setOpenFaq(openFaq === index ? null : index)
@@ -73,16 +72,6 @@ export default function LandingPage() {
 
           {/* Desktop Action Buttons */}
           <div className="hidden sm:flex items-center gap-3">
-            <Link href={kioskUrl}>
-              <Button
-                variant="outline"
-                size="sm"
-                className="hidden lg:inline-flex border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Tablet className="size-4 mr-1.5 text-indigo-600 dark:text-indigo-400" />
-                Tablet Kiosk
-              </Button>
-            </Link>
             <Link href={loginUrl}>
               <Button
                 variant="ghost"
@@ -172,12 +161,6 @@ export default function LandingPage() {
                   Log In to Workspace
                 </Button>
               </Link>
-              <Link href={kioskUrl} onClick={() => setMobileMenuOpen(false)}>
-                <Button variant="outline" className="w-full text-xs">
-                  <Tablet className="size-3.5 mr-2" />
-                  Launch Tablet Kiosk
-                </Button>
-              </Link>
             </div>
           </div>
         )}
@@ -238,16 +221,6 @@ export default function LandingPage() {
                 className="w-full sm:w-auto border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold px-6 py-6 text-base rounded-xl"
               >
                 Log In to Workspace
-              </Button>
-            </Link>
-            <Link href={kioskUrl} className="w-full sm:w-auto">
-              <Button
-                size="lg"
-                variant="ghost"
-                className="w-full sm:w-auto hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold px-5 py-6 text-base rounded-xl"
-              >
-                <Tablet className="size-5 mr-2 text-indigo-600 dark:text-indigo-400" />
-                Tablet Kiosk
               </Button>
             </Link>
           </div>
@@ -531,25 +504,25 @@ export default function LandingPage() {
             {/* Feature 4 */}
             <div className="p-6 rounded-2xl bg-white dark:bg-[#111625] border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
               <div className="size-12 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-5">
-                <Tablet className="size-6" />
+                <Smartphone className="size-6" />
               </div>
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Dedicated On-Site Kiosk</h3>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Mobile Clock-In App</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Turn any tablet or iPad into a secure clock-in terminal. Staff select their name, enter their PIN, and verify
-                with the front-facing camera.
+                Staff sign in with their email and 4-digit PIN on the RotaBeat app. If they have a shift scheduled today,
+                they verify their face and clock in instantly.
               </p>
               <ul className="mt-4 space-y-2 text-xs text-slate-500 dark:text-slate-400">
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-indigo-600" />
-                  Runs full-screen in any web browser
+                  Simple email &amp; 4-digit PIN login
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-indigo-600" />
-                  No personal phone requirement for staff
+                  Checks for an active shift before clock-in
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-indigo-600" />
-                  Break start & finish tracking
+                  Break start &amp; finish tracking
                 </li>
               </ul>
             </div>
@@ -763,11 +736,11 @@ export default function LandingPage() {
             {[
               {
                 q: "How does the biometric face-verified clock-in work?",
-                a: "When an employee registers, RotaBeat creates a 128-dimensional mathematical vector representation of their face. When clocking in at the tablet kiosk or mobile portal, the camera verifies the live face against this vector. It requires a 70%+ match to confirm identity, stopping buddy punching instantly.",
+                a: "When an employee registers, RotaBeat creates a 128-dimensional mathematical vector representation of their face. When clocking in through the RotaBeat mobile app, the camera verifies the live face against this vector. It requires a 70%+ match to confirm identity, stopping buddy punching instantly.",
               },
               {
-                q: "Do employees need to download a mobile app?",
-                a: "No app store downloads are required! RotaBeat is a progressive web platform. Employees can access their shift schedule and clock-in from any mobile browser using their employee number and PIN, or clock in on the shared on-site tablet kiosk.",
+                q: "How do employees clock in and out?",
+                a: "Employees simply log into the RotaBeat mobile app using their email and 4-digit PIN. If they have a scheduled shift for today, the app allows them to clock in, take breaks, and clock out with facial recognition.",
               },
               {
                 q: "How does RotaBeat handle late arrivals and breaks?",
@@ -876,11 +849,6 @@ export default function LandingPage() {
                 <li>
                   <Link href={loginUrl} className="hover:text-indigo-600 transition-colors">
                     Dashboard Login
-                  </Link>
-                </li>
-                <li>
-                  <Link href={kioskUrl} className="hover:text-indigo-600 transition-colors">
-                    On-Site Tablet Kiosk
                   </Link>
                 </li>
                 <li>

@@ -179,7 +179,7 @@ export function OnboardingWizard({ isOwner }: { isOwner: boolean }) {
               Welcome to {data.business.name}
             </CardTitle>
             <CardDescription className="text-xs sm:text-sm">
-              Complete these steps to launch your locations, biometric clock-in kiosk, and weekly payroll workflow.
+              Complete these steps to launch your locations, biometric clock-in app, and weekly payroll workflow.
             </CardDescription>
           </div>
 
