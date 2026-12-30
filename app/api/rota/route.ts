@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser, enforceSiteAccess } from "@/lib/auth-guard"
+import { getApiUser, enforceSiteAccess, enforceBusinessActive } from "@/lib/auth-guard"
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { sendRotaPublishedEmails } from "@/lib/rota-email"
 
@@ -13,6 +13,12 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const { searchParams } = new URL(request.url)
@@ -81,6 +87,7 @@ export async function POST(request: Request) {
     }
 
     try {
+      await enforceBusinessActive(user)
       await enforceActiveSubscription(user)
     } catch (err: any) {
       if (err instanceof Response || (err && err.status)) return err

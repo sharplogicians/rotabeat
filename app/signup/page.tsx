@@ -18,6 +18,7 @@ import {
   CalendarRange,
   ScanFace,
   AlertCircle,
+  ArrowLeft,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -53,6 +54,11 @@ function evaluatePasswordStrength(password: string) {
 export default function SignupPage() {
   // Form fields
   const [businessName, setBusinessName] = React.useState("")
+  const [locationName, setLocationName] = React.useState("")
+  const [locationAddress, setLocationAddress] = React.useState("")
+  const [locationTown, setLocationTown] = React.useState("")
+  const [locationPostalCode, setLocationPostalCode] = React.useState("")
+  const [locationPhone, setLocationPhone] = React.useState("")
   const [ownerFirstName, setOwnerFirstName] = React.useState("")
   const [ownerLastName, setOwnerLastName] = React.useState("")
   const [ownerEmail, setOwnerEmail] = React.useState("")
@@ -70,7 +76,7 @@ export default function SignupPage() {
   const [loading, setLoading] = React.useState(false)
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
   const [formError, setFormError] = React.useState<string | null>(null)
-
+  const [step, setStep] = React.useState<1 | 2 | 3 | 4>(1)
   // Post-signup confirmation state
   const [submittedState, setSubmittedState] = React.useState<{
     email: string
@@ -103,13 +109,69 @@ export default function SignupPage() {
     if (formError) setFormError(null)
   }
 
+  function handleNext() {
+    const errs: FieldErrors = {}
+    if (step === 1) {
+      if (businessName.trim().length < 2) {
+        errs.businessName = "Business name must be at least 2 characters."
+      }
+    }
+    if (step === 2) {
+      if (locationName.trim().length < 2) {
+        errs["location.name"] = "Location name must be at least 2 characters."
+      }
+      if (locationAddress.trim().length < 2) {
+        errs["location.address"] = "Street address is required."
+      }
+      if (locationTown.trim().length < 2) {
+        errs["location.town"] = "City / Town is required."
+      }
+      if (locationPhone.trim() && !/^[+\d\s()-]{6,20}$/.test(locationPhone.trim())) {
+        errs["location.phone"] = "Phone number must be 6–20 valid characters."
+      }
+    }
+    if (step === 3) {
+      if (!ownerFirstName.trim()) errs.ownerFirstName = "First name is required."
+      if (!ownerLastName.trim()) errs.ownerLastName = "Last name is required."
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs)
+      setFormError(Object.values(errs)[0])
+      return
+    }
+    setFieldErrors({})
+    setFormError(null)
+    setStep((s) => (s < 4 ? ((s + 1) as 1 | 2 | 3 | 4) : s))
+  }
+
+  function handleBack() {
+    setFormError(null)
+    setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4) : s))
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (loading) return
+    if (step < 4) {
+      handleNext()
+      return
+    }
 
     const nextErrors: FieldErrors = {}
     if (businessName.trim().length < 2) {
       nextErrors.businessName = "Business name must be at least 2 characters."
+    }
+    if (locationName.trim().length < 2) {
+      nextErrors["location.name"] = "Location name must be at least 2 characters."
+    }
+    if (locationAddress.trim().length < 2) {
+      nextErrors["location.address"] = "Street address is required."
+    }
+    if (locationTown.trim().length < 2) {
+      nextErrors["location.town"] = "City / Town is required."
+    }
+    if (locationPhone.trim() && !/^[+\d\s()-]{6,20}$/.test(locationPhone.trim())) {
+      nextErrors["location.phone"] = "Phone number must be 6–20 valid characters."
     }
     if (!ownerFirstName.trim()) {
       nextErrors.ownerFirstName = "First name is required."
@@ -136,6 +198,10 @@ export default function SignupPage() {
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors)
       setFormError(Object.values(nextErrors)[0])
+      const keys = Object.keys(nextErrors)
+      if (keys.includes("businessName")) setStep(1)
+      else if (keys.some((k) => k.startsWith("location."))) setStep(2)
+      else if (keys.includes("ownerFirstName") || keys.includes("ownerLastName")) setStep(3)
       return
     }
 
@@ -149,6 +215,13 @@ export default function SignupPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           businessName: businessName.trim(),
+          location: {
+            name: locationName.trim(),
+            address: locationAddress.trim(),
+            town: locationTown.trim(),
+            postalCode: locationPostalCode.trim() || null,
+            phone: locationPhone.trim() || null,
+          },
           ownerFirstName: ownerFirstName.trim(),
           ownerLastName: ownerLastName.trim(),
           ownerEmail: ownerEmail.trim().toLowerCase(),
@@ -167,6 +240,11 @@ export default function SignupPage() {
       if (!res.ok || !data?.success) {
         if (data?.fieldErrors && typeof data.fieldErrors === "object") {
           setFieldErrors(data.fieldErrors)
+          // Jump back to the step that owns the first server-reported error
+          const keys = Object.keys(data.fieldErrors)
+          if (keys.includes("businessName")) setStep(1)
+          else if (keys.some((k) => k.startsWith("location."))) setStep(2)
+          else if (keys.includes("ownerFirstName") || keys.includes("ownerLastName")) setStep(3)
         }
         const msg =
           data?.message ||
@@ -344,8 +422,47 @@ export default function SignupPage() {
                 </div>
               )}
 
+              <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 4`}>
+                {([
+                  { n: 1, label: "Business" },
+                  { n: 2, label: "Location" },
+                  { n: 3, label: "Your name" },
+                  { n: 4, label: "Account" },
+                ] as const).map((s, i) => (
+                  <React.Fragment key={s.n}>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`flex size-6 items-center justify-center rounded-full text-[11px] font-bold transition-colors ${
+                          step > s.n
+                            ? "bg-emerald-500 text-white"
+                            : step === s.n
+                              ? "bg-indigo-600 text-white"
+                              : "bg-slate-200 dark:bg-slate-800 text-muted-foreground"
+                        }`}
+                      >
+                        {step > s.n ? <Check className="size-3.5" /> : s.n}
+                      </span>
+                      <span
+                        className={`text-[11px] sm:text-xs font-medium whitespace-nowrap ${
+                          step === s.n ? "text-foreground" : "text-muted-foreground hidden sm:inline"
+                        }`}
+                      >
+                        {s.label}
+                      </span>
+                    </div>
+                    {i < 3 && (
+                      <div
+                        className={`h-px flex-1 min-w-2 ${step > s.n ? "bg-emerald-500" : "bg-slate-200 dark:bg-slate-800"}`}
+                      />
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+
               <form onSubmit={handleSubmit} noValidate>
                 <FieldGroup className="gap-4">
+                  {step === 1 && (
+                  <>
                   <Field>
                     <FieldLabel htmlFor="businessName">Business Name</FieldLabel>
                     <Input
@@ -364,7 +481,118 @@ export default function SignupPage() {
                       <p className="text-xs text-destructive mt-1">{fieldErrors.businessName}</p>
                     )}
                   </Field>
+                  </>
+                  )}
 
+                  {step === 2 && (
+                  <>
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-semibold text-foreground">Add your first location</p>
+                      <p className="text-xs text-muted-foreground">
+                        Tell us where your team works. You can add more branches later from Manage Locations.
+                      </p>
+                    </div>
+
+                    <Field>
+                      <FieldLabel htmlFor="locationName">Location Name *</FieldLabel>
+                      <Input
+                        id="locationName"
+                        type="text"
+                        placeholder="e.g. Bride Leeds Cafe"
+                        value={locationName}
+                        onChange={(e) => {
+                          setLocationName(e.target.value)
+                          clearFieldError("location.name")
+                        }}
+                        aria-invalid={Boolean(fieldErrors["location.name"])}
+                        required
+                      />
+                      {fieldErrors["location.name"] && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors["location.name"]}</p>
+                      )}
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="locationAddress">Street Address *</FieldLabel>
+                      <Input
+                        id="locationAddress"
+                        type="text"
+                        placeholder="e.g. 14 Boar Lane"
+                        value={locationAddress}
+                        onChange={(e) => {
+                          setLocationAddress(e.target.value)
+                          clearFieldError("location.address")
+                        }}
+                        aria-invalid={Boolean(fieldErrors["location.address"])}
+                        required
+                      />
+                      {fieldErrors["location.address"] && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors["location.address"]}</p>
+                      )}
+                    </Field>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field>
+                        <FieldLabel htmlFor="locationTown">City / Town *</FieldLabel>
+                        <Input
+                          id="locationTown"
+                          type="text"
+                          placeholder="Leeds"
+                          value={locationTown}
+                          onChange={(e) => {
+                            setLocationTown(e.target.value)
+                            clearFieldError("location.town")
+                          }}
+                          aria-invalid={Boolean(fieldErrors["location.town"])}
+                          required
+                        />
+                        {fieldErrors["location.town"] && (
+                          <p className="text-xs text-destructive mt-1">{fieldErrors["location.town"]}</p>
+                        )}
+                      </Field>
+
+                      <Field>
+                        <FieldLabel htmlFor="locationPostalCode">
+                          Postal Code <span className="text-muted-foreground font-normal">(Optional)</span>
+                        </FieldLabel>
+                        <Input
+                          id="locationPostalCode"
+                          type="text"
+                          placeholder="LS1 5EL"
+                          value={locationPostalCode}
+                          onChange={(e) => {
+                            setLocationPostalCode(e.target.value)
+                            clearFieldError("location.postalCode")
+                          }}
+                        />
+                      </Field>
+                    </div>
+
+                    <Field>
+                      <FieldLabel htmlFor="locationPhone">
+                        Location Phone <span className="text-muted-foreground font-normal">(Optional)</span>
+                      </FieldLabel>
+                      <Input
+                        id="locationPhone"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={13}
+                        placeholder="Numbers only"
+                        value={locationPhone}
+                        onChange={(e) => {
+                          setLocationPhone(e.target.value.replace(/\D/g, "").slice(0, 13))
+                          clearFieldError("location.phone")
+                        }}
+                        aria-invalid={Boolean(fieldErrors["location.phone"])}
+                      />
+                      {fieldErrors["location.phone"] && (
+                        <p className="text-xs text-destructive mt-1">{fieldErrors["location.phone"]}</p>
+                      )}
+                    </Field>
+                  </>
+                  )}
+
+                  {step === 3 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field>
                       <FieldLabel htmlFor="ownerFirstName">First Name</FieldLabel>
@@ -406,7 +634,10 @@ export default function SignupPage() {
                       )}
                     </Field>
                   </div>
+                  )}
 
+                  {step === 4 && (
+                  <>
                   <Field>
                     <FieldLabel htmlFor="ownerEmail">Work Email</FieldLabel>
                     <Input
@@ -640,14 +871,42 @@ export default function SignupPage() {
                   {/* Hidden default country field kept in state for future expansion */}
                   <input type="hidden" name="country" value={country} onChange={(e) => setCountry(e.target.value)} />
 
-                  <Button
-                    type="submit"
-                    disabled={loading}
-                    className="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
-                  >
-                    {loading ? "Creating your workspace…" : "Start 7-Day Free Trial"}
-                    {!loading && <ArrowRight className="size-4 ml-2" />}
-                  </Button>
+                  </>
+                  )}
+
+                  <div className="flex items-center gap-2.5 pt-1">
+                    {step > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleBack}
+                        disabled={loading}
+                        className="h-10"
+                      >
+                        <ArrowLeft className="size-4 mr-1.5" />
+                        Back
+                      </Button>
+                    )}
+                    {step < 4 ? (
+                      <Button
+                        type="button"
+                        onClick={handleNext}
+                        className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
+                      >
+                        Continue
+                        <ArrowRight className="size-4 ml-2" />
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        disabled={loading}
+                        className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
+                      >
+                        {loading ? "Creating your workspace…" : "Start 7-Day Free Trial"}
+                        {!loading && <ArrowRight className="size-4 ml-2" />}
+                      </Button>
+                    )}
+                  </div>
                 </FieldGroup>
               </form>
             </>

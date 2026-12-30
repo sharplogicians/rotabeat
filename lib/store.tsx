@@ -171,6 +171,7 @@ function reducer(state: AppState, action: Action): AppState {
       const firstSiteId = state.sites[0]?.id || state.currentSiteId || ""
       const ownerId = state.users.find((u) => u.role === "business_owner" || u.role === "head_office")?.id || state.currentUserId
       const defaults: Record<Role, { userId: string; siteId: string }> = {
+        super_admin: { userId: state.currentUserId, siteId: "" },
         business_owner: { userId: ownerId, siteId: firstSiteId },
         head_office: { userId: ownerId, siteId: firstSiteId },
         manager: { userId: state.users.find((u) => u.role === "manager")?.id || ownerId, siteId: firstSiteId },
@@ -876,6 +877,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             }
             if (u.role === "business_owner" || u.role === "head_office") {
               authedOwnerProfile = userProfile
+            }
+
+            if (u.role === "super_admin") {
+              dispatch({
+                type: "SET_USER_SESSION",
+                userId: u.id,
+                role: u.role,
+                siteId: null,
+                profile: userProfile,
+              })
+              return
             }
 
             // ── 2. Fetch tenant locations before dispatching session so active site resolves cleanly ──

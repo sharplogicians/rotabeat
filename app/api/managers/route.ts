@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { hashPassword, verifyPassword } from "@/lib/auth"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 
@@ -14,6 +14,12 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const managers = await prisma.user.findMany({
@@ -67,6 +73,7 @@ export async function POST(request: Request) {
       )
     }
     try {
+      await enforceBusinessActive(user)
       await enforceActiveSubscription(user)
     } catch (err: any) {
       if (err instanceof Response || (err && err.status)) return err

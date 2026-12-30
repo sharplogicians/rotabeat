@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { logger } from "@/lib/logger"
 
 function computePercentComplete(flags: {
@@ -127,6 +127,12 @@ export async function GET(request: Request) {
       )
     }
 
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const businessId = user.businessId
 
     const [
@@ -248,7 +254,19 @@ export async function PATCH(request: Request) {
       )
     }
 
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const body = await request.json().catch(() => ({}))
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
+    }
+
     const businessId = user.businessId
 
     const existing =

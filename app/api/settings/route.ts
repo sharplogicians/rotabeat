@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { logAuditEvent } from "@/lib/audit"
 import { logger } from "@/lib/logger"
 
@@ -18,6 +18,12 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     let settings = await prisma.orgSettings.findUnique({
@@ -89,6 +95,12 @@ export async function PUT(request: Request) {
         { success: false, message: "Only Business Owners or Head Office can update organisation settings." },
         { status: 403 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const body = await request.json().catch(() => null)

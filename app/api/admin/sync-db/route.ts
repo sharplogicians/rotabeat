@@ -254,6 +254,10 @@ export async function GET(request: Request) {
     await ensureColumn("User", "businessId", "varchar(191) DEFAULT NULL", details)
     await ensureColumn("User", "emailVerifiedAt", "datetime(3) DEFAULT NULL", details)
 
+    await ensureColumn("Business", "previousStatus", "enum('pending_verification','trial','active','past_due','suspended','cancelled') DEFAULT NULL", details)
+    await ensureColumn("Business", "deactivatedAt", "datetime(3) DEFAULT NULL", details)
+    await ensureColumn("Business", "archivedAt", "datetime(3) DEFAULT NULL", details)
+
     await ensureColumn("PayrollExport", "businessId", "varchar(191) DEFAULT NULL", details)
     await ensureColumn("PayrollExport", "exportNumber", "varchar(191) DEFAULT NULL", details)
 

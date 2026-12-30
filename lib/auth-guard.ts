@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
- import { apiUrl } from '@/lib/api';
+import { apiUrl } from '@/lib/api';
+import { prisma } from "@/lib/prisma"
 
 export interface AuthUser {
   id: string
@@ -212,4 +213,98 @@ export function enforceSiteAccess(user: AuthUser, requestedSiteId?: string | nul
 
   // Kiosk and employee roles — return the requested site if provided
   return requestedSiteId || undefined
+}
+
+/**
+ * Strictly verifies the authenticated user is a Super Admin from the database
+ * (not just trusting a JWT/cookie header or frontend state).
+ * Returns the verified AuthUser or throws a 401/403 NextResponse.
+ */
+export async function enforceSuperAdmin(request: Request): Promise<AuthUser> {
+  const user = getApiUser(request)
+  if (!user) {
+    throw NextResponse.json(
+      { success: false, code: "UNAUTHORIZED", message: "Authentication required." },
+      { status: 401 }
+    )
+  }
+
+  if (user.role !== "super_admin") {
+    throw NextResponse.json(
+      { success: false, code: "FORBIDDEN", message: "Access Denied: Super Admin privileges required." },
+      { status: 403 }
+    )
+  }
+
+  // Re-verify role, active status, and sessionVersion directly against MySQL
+  const dbUser = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { id: true, name: true, role: true, status: true, sessionVersion: true },
+  })
+
+  if (!dbUser || dbUser.role !== "super_admin" || dbUser.status !== "active") {
+    throw NextResponse.json(
+      { success: false, code: "FORBIDDEN", message: "Access Denied: Super Admin account is inactive or unauthorized." },
+      { status: 403 }
+    )
+  }
+
+  if (typeof user.sessionVersion === "number" && user.sessionVersion !== dbUser.sessionVersion) {
+    throw NextResponse.json(
+      { success: false, code: "SESSION_REVOKED", message: "Session expired or revoked. Please sign in again." },
+      { status: 401 }
+    )
+  }
+
+  return {
+    id: dbUser.id,
+    role: "super_admin",
+    businessId: null,
+    locationId: null,
+    userName: dbUser.name,
+    sessionVersion: dbUser.sessionVersion,
+  }
+}
+
+/**
+ * Backend enforcement ensuring a tenant business is NOT deactivated (suspended)
+ * or archived (cancelled) before allowing dashboard/API operations.
+ * Super Admins bypass this check.
+ */
+export async function enforceBusinessActive(user: AuthUser): Promise<void> {
+  if (user.role === "super_admin" || !user.businessId) return
+
+  const business = await prisma.business.findUnique({
+    where: { id: user.businessId },
+    select: { status: true, name: true },
+  })
+
+  if (!business) {
+    throw NextResponse.json(
+      { success: false, code: "BUSINESS_NOT_FOUND", message: "Business account not found." },
+      { status: 403 }
+    )
+  }
+
+  if (business.status === "suspended") {
+    throw NextResponse.json(
+      {
+        success: false,
+        code: "BUSINESS_DEACTIVATED",
+        message: "This business account has been deactivated by the administrator. Please contact RotaBeat support.",
+      },
+      { status: 403 }
+    )
+  }
+
+  if (business.status === "cancelled") {
+    throw NextResponse.json(
+      {
+        success: false,
+        code: "BUSINESS_ARCHIVED",
+        message: "This business account has been archived. Please contact RotaBeat support to restore access.",
+      },
+      { status: 403 }
+    )
+  }
 }

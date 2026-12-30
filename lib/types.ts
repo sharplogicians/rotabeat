@@ -1,6 +1,6 @@
 // RotaBeat domain types — front-end POC only. No database, no real auth.
  import { apiUrl } from '@/lib/api';
-export type Role = "business_owner" | "head_office" | "manager" | "kiosk" | "employee"
+export type Role = "super_admin" | "business_owner" | "head_office" | "manager" | "kiosk" | "employee"
 
 export type PayType = "hourly" | "salaried"
 

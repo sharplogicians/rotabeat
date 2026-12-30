@@ -108,7 +108,12 @@ export default function LoginPage() {
         if (res.ok) {
           const data = await res.json()
           if (data.success && data.user) {
-            const target = data.user.role === "employee" ? "/attendance/clock" : "/dashboard"
+            const target =
+              data.user.role === "super_admin"
+                ? "/super-admin"
+                : data.user.role === "employee"
+                  ? "/attendance/clock"
+                  : "/dashboard"
             router.replace(target)
           }
         }
@@ -242,33 +247,35 @@ export default function LoginPage() {
           `${u.firstName?.[0] || ""}${u.lastName?.[0] || ""}`.toUpperCase() ||
           "US"
 
-        // Immediately fetch and dispatch fresh DB locations so the store has all real locations
-        try {
-          const locRes = await fetch(apiUrl("/api/locations"))
-          if (locRes.ok) {
-            const locData = await locRes.json()
-            if (locData.success && Array.isArray(locData.locations)) {
-              const formattedSites = locData.locations.map((loc: any) => ({
-                id: loc.id,
-                name: loc.name,
-                town: loc.town,
-                address: loc.address || "",
-                city: loc.city || loc.town || "",
-                postalCode: loc.postalCode || "",
-                country: loc.country || "UK",
-                phone: loc.phone || "",
-                email: loc.email || "",
-                managerId: loc.managerId || "",
-                businessOwnerId: loc.businessOwnerId || "user-aisha",
-                timeZone: loc.timeZone || "Europe/London",
-                weekStart: (loc.weekStart as any) || "monday",
-                status: (loc.status as any) || "active",
-                kiosks: loc.kiosks || [],
-              }))
-              dispatch({ type: "SET_SITES", sites: formattedSites })
+        // Immediately fetch and dispatch fresh DB locations for tenant users (skip for Super Admin)
+        if (u.role !== "super_admin") {
+          try {
+            const locRes = await fetch(apiUrl("/api/locations"))
+            if (locRes.ok) {
+              const locData = await locRes.json()
+              if (locData.success && Array.isArray(locData.locations)) {
+                const formattedSites = locData.locations.map((loc: any) => ({
+                  id: loc.id,
+                  name: loc.name,
+                  town: loc.town,
+                  address: loc.address || "",
+                  city: loc.city || loc.town || "",
+                  postalCode: loc.postalCode || "",
+                  country: loc.country || "UK",
+                  phone: loc.phone || "",
+                  email: loc.email || "",
+                  managerId: loc.managerId || "",
+                  businessOwnerId: loc.businessOwnerId || "",
+                  timeZone: loc.timeZone || "Europe/London",
+                  weekStart: (loc.weekStart as any) || "monday",
+                  status: (loc.status as any) || "active",
+                  kiosks: loc.kiosks || [],
+                }))
+                dispatch({ type: "SET_SITES", sites: formattedSites })
+              }
             }
-          }
-        } catch { }
+          } catch { }
+        }
 
         dispatch({
           type: "SET_USER_SESSION",
@@ -293,7 +300,11 @@ export default function LoginPage() {
 
         // Replace URL in history so /login is not kept in the back/forward history stack
         const targetUrl =
-          data.user.role === "employee" ? apiUrl("/attendance/clock") : apiUrl("/dashboard")
+          data.user.role === "super_admin"
+            ? apiUrl("/super-admin")
+            : data.user.role === "employee"
+              ? apiUrl("/attendance/clock")
+              : apiUrl("/dashboard")
         if (typeof window !== "undefined") {
           window.location.replace(targetUrl)
         } else {

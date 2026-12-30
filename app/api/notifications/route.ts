@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { runAllNotificationDetectors } from "@/lib/notifications-engine"
 
 // GET /api/notifications — Tenant- and role-scoped notifications from authenticated session
@@ -12,6 +12,12 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const role = user.role

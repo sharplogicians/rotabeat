@@ -8,6 +8,14 @@ export const DEFAULT_MIN_BILLABLE_EMPLOYEES = 10
 export const DEFAULT_MIN_MONTHLY_PENCE = 4000 // £40.00 minimum monthly floor
 export const CURRENT_POLICY_VERSION = "2026-12"
 
+export interface ProvisionLocationInput {
+  name: string
+  address: string
+  town: string
+  postalCode?: string | null
+  phone?: string | null
+}
+
 export interface ProvisionBusinessInput {
   businessName: string
   ownerFirstName: string
@@ -21,6 +29,7 @@ export interface ProvisionBusinessInput {
   termsAcceptedAt?: Date | null
   dpaAcceptedAt?: Date | null
   policyVersion?: string
+  firstLocation?: ProvisionLocationInput | null
   source: "signup" | "super_admin"
   createdByActor?: string
 }
@@ -44,6 +53,12 @@ export interface ProvisionBusinessResult {
     role: string
     emailVerifiedAt: Date | null
   }
+  firstLocation: {
+    id: string
+    name: string
+    town: string
+    address: string
+  } | null
   subscription: {
     id: string
     planCode: string
@@ -220,12 +235,36 @@ export async function provisionNewBusiness(
       },
     })
 
+    // 4b. Optional first location created atomically with the business
+    let createdLocation: { id: string; name: string; town: string; address: string } | null = null
+    if (input.firstLocation?.name && input.firstLocation?.address && input.firstLocation?.town) {
+      const loc = await tx.location.create({
+        data: {
+          businessId: business.id,
+          businessOwnerId: owner.id,
+          name: input.firstLocation.name.trim(),
+          town: input.firstLocation.town.trim(),
+          address: input.firstLocation.address.trim(),
+          city: input.firstLocation.town.trim(),
+          postalCode: input.firstLocation.postalCode?.trim() || null,
+          country,
+          phone: input.firstLocation.phone?.trim() || null,
+          timeZone,
+          weekStart: "monday",
+          status: "active",
+        },
+        select: { id: true, name: true, town: true, address: true },
+      })
+      createdLocation = loc
+    }
+
     // 5. Server-side OnboardingProgress tracker
     const onboarding = await tx.onboardingProgress.create({
       data: {
         businessId: business.id,
-        currentStep: 1,
-        percentComplete: 0,
+        currentStep: createdLocation ? 3 : 1,
+        locationAdded: Boolean(createdLocation),
+        percentComplete: createdLocation ? 14 : 0, // 1 of 7 required steps complete
       },
     })
 
@@ -236,7 +275,7 @@ export async function provisionNewBusiness(
         timestamp: now.toISOString(),
         userName: input.createdByActor || fullName,
         role: input.source === "super_admin" ? "super_admin" : "business_owner",
-        siteId: null,
+        siteId: createdLocation?.id ?? null,
         entity: "Business",
         action: "BUSINESS_CREATED",
         previousValue: null,
@@ -245,6 +284,8 @@ export async function provisionNewBusiness(
           businessName: business.name,
           ownerId: owner.id,
           ownerEmail: owner.email,
+          firstLocationId: createdLocation?.id ?? null,
+          firstLocationName: createdLocation?.name ?? null,
           planCode: subscription.planCode,
           trialDays,
           policyVersion,
@@ -274,6 +315,7 @@ export async function provisionNewBusiness(
         role: owner.role,
         emailVerifiedAt: owner.emailVerifiedAt,
       },
+      firstLocation: createdLocation,
       subscription: {
         id: subscription.id,
         planCode: subscription.planCode,

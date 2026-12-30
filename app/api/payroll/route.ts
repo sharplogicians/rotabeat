@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { logAuditEvent } from "@/lib/audit"
 import { logger } from "@/lib/logger"
 
@@ -29,6 +29,12 @@ export async function GET(request: Request) {
         { success: false, message: "Access Denied: Employees cannot access payroll exports." },
         { status: 403 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const isManager = user.role === "manager"
@@ -85,6 +91,12 @@ export async function POST(request: Request) {
         { success: false, message: "Access Denied: Employees cannot generate payroll exports." },
         { status: 403 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const body = await request.json()

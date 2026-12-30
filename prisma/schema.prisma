@@ -71,7 +71,10 @@ model Business {
   country         String         @default("UK")
   timeZone        String         @default("Europe/London")
   weekStart       String         @default("monday")
-  status          BusinessStatus @default(pending_verification)
+  status          BusinessStatus  @default(pending_verification)
+  previousStatus  BusinessStatus?
+  deactivatedAt   DateTime?
+  archivedAt      DateTime?
   termsAcceptedAt DateTime?
   dpaAcceptedAt   DateTime?
   policyVersion   String?

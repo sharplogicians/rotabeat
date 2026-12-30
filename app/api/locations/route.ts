@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getApiUser } from "@/lib/auth-guard"
+import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
 
 // GET /api/locations — List locations scoped to authenticated user's business
@@ -12,6 +12,12 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
 
     const where: any = { businessId: user.businessId }
@@ -55,6 +61,7 @@ export async function POST(request: Request) {
     }
 
     try {
+      await enforceBusinessActive(user)
       await enforceActiveSubscription(user)
     } catch (err: any) {
       if (err instanceof Response || (err && err.status)) return err

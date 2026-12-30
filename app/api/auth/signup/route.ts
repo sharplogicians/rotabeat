@@ -14,12 +14,44 @@ import { sendVerificationEmail } from "@/lib/email-service"
 // Strip control characters and trim whitespace
 const cleanText = (val: string) => val.replace(/[\u0000-\u001F\u007F]/g, "").trim()
 
+const firstLocationSchema = z
+  .object({
+    name: z
+      .string()
+      .transform(cleanText)
+      .pipe(z.string().min(2, "Location name must be at least 2 characters.").max(120, "Location name is too long.")),
+    address: z
+      .string()
+      .transform(cleanText)
+      .pipe(z.string().min(2, "Street address is required.").max(200, "Street address is too long.")),
+    town: z
+      .string()
+      .transform(cleanText)
+      .pipe(z.string().min(2, "City / Town is required.").max(100, "City / Town is too long.")),
+    postalCode: z
+      .string()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null))
+      .refine((v) => !v || v.length <= 20, { message: "Postal code is too long." }),
+    phone: z
+      .string()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null))
+      .refine((v) => !v || /^[+\d\s()-]{6,20}$/.test(v), {
+        message: "Location phone number must be 6–20 valid characters.",
+      }),
+  })
+  .strict()
+
 const signupSchema = z
   .object({
     businessName: z
       .string()
       .transform(cleanText)
       .pipe(z.string().min(2, "Business name must be at least 2 characters.").max(120, "Business name is too long.")),
+    location: firstLocationSchema.optional().nullable(),
     ownerFirstName: z
       .string()
       .transform(cleanText)
@@ -179,6 +211,7 @@ export async function POST(request: Request) {
       termsAcceptedAt: now,
       dpaAcceptedAt: now,
       policyVersion: CURRENT_POLICY_VERSION,
+      firstLocation: data.location ?? null,
       source: "signup",
     })
 
@@ -224,6 +257,7 @@ export async function POST(request: Request) {
         ...(devVerifyUrl ? { devVerifyUrl } : {}),
         ...(emailWarning ? { warning: emailWarning } : {}),
         business: provisioned.business,
+        firstLocation: provisioned.firstLocation,
         owner: {
           id: provisioned.owner.id,
           name: provisioned.owner.name,

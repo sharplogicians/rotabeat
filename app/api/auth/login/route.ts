@@ -17,52 +17,57 @@ async function handleManagerSuccessResponse(user: any, request: Request, todayIs
   } catch { }
 
   let assignedLocation = null
+  const isSuperAdmin = user.role === "super_admin"
 
-  // For business owners / head office, prioritize the site they previously selected/logged out from
-  if (preferredSiteId && (user.role === "business_owner" || user.role === "head_office")) {
-    assignedLocation = await prisma.location.findFirst({
-      where: {
-        id: preferredSiteId,
-        ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
-        status: "active",
-      },
-      select: {
-        id: true,
-        name: true,
-        town: true,
-      },
-    })
-  }
+  if (!isSuperAdmin) {
+    // For business owners / head office, prioritize the site they previously selected/logged out from
+    if (preferredSiteId && (user.role === "business_owner" || user.role === "head_office")) {
+      assignedLocation = await prisma.location.findFirst({
+        where: {
+          id: preferredSiteId,
+          ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
+          status: "active",
+        },
+        select: {
+          id: true,
+          name: true,
+          town: true,
+        },
+      })
+    }
 
-  // If preferred location not found or for managers, find assigned location
-  if (!assignedLocation) {
-    assignedLocation = await prisma.location.findFirst({
-      where: {
-        ...(user.businessId ? { businessId: user.businessId } : {}),
-        OR: [
-          { managerId: user.id },
-          { businessOwnerId: user.id },
-        ],
-        status: "active",
-      },
-      orderBy: { name: "asc" },
-      select: {
-        id: true,
-        name: true,
-        town: true,
-      },
-    })
+    // If preferred location not found or for managers, find assigned location
+    if (!assignedLocation) {
+      assignedLocation = await prisma.location.findFirst({
+        where: {
+          ...(user.businessId ? { businessId: user.businessId } : {}),
+          OR: [
+            { managerId: user.id },
+            { businessOwnerId: user.id },
+          ],
+          status: "active",
+        },
+        orderBy: { name: "asc" },
+        select: {
+          id: true,
+          name: true,
+          town: true,
+        },
+      })
+    }
   }
 
   // Check if there is an associated Employee record for this user
-  const associatedEmployee = await prisma.employee.findFirst({
-    where: {
-      OR: [
-        { email: user.email },
-        { managerId: user.id },
-      ],
-    },
-  })
+  const associatedEmployee = isSuperAdmin
+    ? null
+    : await prisma.employee.findFirst({
+        where: {
+          OR: [
+            { email: user.email },
+            { managerId: user.id },
+          ],
+        },
+      })
 
   let todayShift = null
   let upcomingShift = null
@@ -558,13 +563,18 @@ export async function POST(request: Request) {
     // PORTAL 1: OWNER / SITE MANAGER LOGIN
     // ─────────────────────────────────────────────────────────────────────────────
     if (loginType === "manager") {
-      // 1. Look in User table (Business Owners, Head Office, Site Managers)
+      // 1. Look in User table (Super Admins, Business Owners, Head Office, Site Managers)
       const user = await prisma.user.findFirst({
         where: {
           OR: [
             { email: cleanInput },
             { username: cleanInput },
           ],
+        },
+        include: {
+          business: {
+            select: { id: true, name: true, status: true },
+          },
         },
       })
 
@@ -591,8 +601,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, message: "Invalid username, email, or password." }, { status: 401 })
       }
 
-      // If user is found, ensure they are an Owner or Site Manager
-      if (user.role !== "business_owner" && user.role !== "head_office" && user.role !== "manager") {
+      // If user is found, ensure they are a Super Admin, Owner, Head Office, or Site Manager
+      if (
+        user.role !== "super_admin" &&
+        user.role !== "business_owner" &&
+        user.role !== "head_office" &&
+        user.role !== "manager"
+      ) {
         return NextResponse.json({
           success: false,
           message: "Employee accounts cannot log in from the Owner / Manager portal. Please switch to the Employee PIN tab.",
@@ -631,6 +646,24 @@ export async function POST(request: Request) {
         }, { status: 403 })
       }
 
+      // Enforce business deactivation / archive status (Super Admin excluded)
+      if (user.role !== "super_admin" && user.business) {
+        if (user.business.status === "suspended") {
+          return NextResponse.json({
+            success: false,
+            code: "BUSINESS_DEACTIVATED",
+            message: `Access paused: ${user.business.name} has been deactivated by the administrator. Please contact RotaBeat support.`,
+          }, { status: 403 })
+        }
+        if (user.business.status === "cancelled") {
+          return NextResponse.json({
+            success: false,
+            code: "BUSINESS_ARCHIVED",
+            message: `Access paused: ${user.business.name} has been archived. Please contact RotaBeat support.`,
+          }, { status: 403 })
+        }
+      }
+
       // Gate login on verified email address
       if (!user.emailVerifiedAt) {
         return NextResponse.json({
@@ -658,10 +691,10 @@ export async function POST(request: Request) {
         },
       })
 
-      if (user && (user.role === "business_owner" || user.role === "head_office" || user.role === "manager")) {
+      if (user && (user.role === "super_admin" || user.role === "business_owner" || user.role === "head_office" || user.role === "manager")) {
         return NextResponse.json({
           success: false,
-          message: "Owner and Site Manager accounts cannot log in from the Employee portal. Please switch to the Owner / Manager tab.",
+          message: "Admin, Owner and Site Manager accounts cannot log in from the Employee portal. Please switch to the Owner / Manager tab.",
         }, { status: 403 })
       }
 
@@ -677,11 +710,23 @@ export async function POST(request: Request) {
         },
         include: {
           primarySite: true,
+          business: {
+            select: { id: true, name: true, status: true },
+          },
         },
       })
 
       if (!employee) {
         return NextResponse.json({ success: false, message: "Invalid employee number, email, or PIN." }, { status: 401 })
+      }
+
+      // Enforce business deactivation / archive status for employees
+      if (employee.business && (employee.business.status === "suspended" || employee.business.status === "cancelled")) {
+        return NextResponse.json({
+          success: false,
+          code: employee.business.status === "suspended" ? "BUSINESS_DEACTIVATED" : "BUSINESS_ARCHIVED",
+          message: "Your business account is currently deactivated. Please contact your manager or RotaBeat support.",
+        }, { status: 403 })
       }
 
       // Double-check if this employee also holds an administrative Owner / Manager role
@@ -749,6 +794,11 @@ export async function POST(request: Request) {
           { username: cleanInput },
         ],
       },
+      include: {
+        business: {
+          select: { id: true, name: true, status: true },
+        },
+      },
     })
 
     if (user) {
@@ -764,6 +814,14 @@ export async function POST(request: Request) {
         return NextResponse.json({
           success: false,
           message: "Your account is inactive. Please contact the administrator.",
+        }, { status: 403 })
+      }
+
+      if (user.role !== "super_admin" && user.business && (user.business.status === "suspended" || user.business.status === "cancelled")) {
+        return NextResponse.json({
+          success: false,
+          code: user.business.status === "suspended" ? "BUSINESS_DEACTIVATED" : "BUSINESS_ARCHIVED",
+          message: "This business account is currently deactivated. Please contact RotaBeat support.",
         }, { status: 403 })
       }
 

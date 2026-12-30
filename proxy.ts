@@ -31,6 +31,7 @@ const PUBLIC_ROUTES = [
 
 // Routes that require authentication
 const PROTECTED_PAGE_PREFIXES = [
+  "/super-admin",
   "/dashboard",
   "/employees",
   "/attendance",
@@ -57,7 +58,12 @@ export function proxy(request: NextRequest) {
   if (pathname === "/login" || pathname === "/signup") {
     const session = getSessionFromRequest(request)
     if (session) {
-      const destination = session.role === "employee" ? "/attendance/clock" : "/dashboard"
+      const destination =
+        session.role === "super_admin"
+          ? "/super-admin"
+          : session.role === "employee"
+            ? "/attendance/clock"
+            : "/dashboard"
       return NextResponse.redirect(new URL(apiUrl(destination), request.url))
     }
     return NextResponse.next()
@@ -123,12 +129,30 @@ export function proxy(request: NextRequest) {
     requestHeaders.set("x-user-site", session.locationId)
   }
 
-  // ─── Role-based page access ────────────────────────────────────────────
-  if (isProtectedPage && session.role === "employee") {
-    // Employees can access the attendance clock portal and their dashboard
-    if (!pathname.startsWith("/attendance/clock") && !pathname.startsWith("/dashboard")) {
-      const clockUrl = new URL(apiUrl("/attendance/clock"), request.url)
-      return NextResponse.redirect(clockUrl)
+  // ─── Role-based page & Super Admin API access ──────────────────────────
+  if (pathname.startsWith("/api/super-admin") && session.role !== "super_admin") {
+    return NextResponse.json(
+      { success: false, code: "FORBIDDEN", message: "Access Denied: Super Admin privileges required." },
+      { status: 403 }
+    )
+  }
+
+  if (isProtectedPage) {
+    if (pathname.startsWith("/super-admin") && session.role !== "super_admin") {
+      const fallback = session.role === "employee" ? "/attendance/clock" : "/dashboard"
+      return NextResponse.redirect(new URL(apiUrl(fallback), request.url))
+    }
+
+    if (session.role === "super_admin" && !pathname.startsWith("/super-admin")) {
+      return NextResponse.redirect(new URL(apiUrl("/super-admin"), request.url))
+    }
+
+    if (session.role === "employee") {
+      // Employees can access the attendance clock portal and their dashboard
+      if (!pathname.startsWith("/attendance/clock") && !pathname.startsWith("/dashboard")) {
+        const clockUrl = new URL(apiUrl("/attendance/clock"), request.url)
+        return NextResponse.redirect(clockUrl)
+      }
     }
   }
 
@@ -151,6 +175,7 @@ export const config = {
     "/signup",
     "/verify-email",
     // Match all protected pages
+    "/super-admin/:path*",
     "/dashboard/:path*",
     "/employees/:path*",
     "/attendance/:path*",

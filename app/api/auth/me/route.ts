@@ -89,6 +89,24 @@ export async function GET(request: Request) {
         return res
       }
 
+      // Enforce business deactivation / archive status on active sessions (Super Admin excluded)
+      if (
+        user.role !== "super_admin" &&
+        user.business &&
+        (user.business.status === "suspended" || user.business.status === "cancelled")
+      ) {
+        const res = NextResponse.json(
+          {
+            success: false,
+            code: user.business.status === "suspended" ? "BUSINESS_DEACTIVATED" : "BUSINESS_ARCHIVED",
+            message: "This business account has been deactivated by the administrator.",
+          },
+          { status: 401 }
+        )
+        res.headers.set("Set-Cookie", getClearSessionCookieHeader())
+        return res
+      }
+
       // Check if there is a previously remembered site from cookie
       let preferredSiteId: string | null = null
       try {
@@ -101,40 +119,42 @@ export async function GET(request: Request) {
 
       let assignedLocation = null
 
-      // For business owners / head office, prioritize the site they previously selected/logged out from
-      if (preferredSiteId && (user.role === "business_owner" || user.role === "head_office")) {
-        assignedLocation = await prisma.location.findFirst({
-          where: {
-            id: preferredSiteId,
-            ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
-            status: "active",
-          },
-          select: {
-            id: true,
-            name: true,
-            town: true,
-          },
-        })
-      }
+      if (user.role !== "super_admin") {
+        // For business owners / head office, prioritize the site they previously selected/logged out from
+        if (preferredSiteId && (user.role === "business_owner" || user.role === "head_office")) {
+          assignedLocation = await prisma.location.findFirst({
+            where: {
+              id: preferredSiteId,
+              ...(user.businessId ? { businessId: user.businessId } : { businessOwnerId: user.id }),
+              status: "active",
+            },
+            select: {
+              id: true,
+              name: true,
+              town: true,
+            },
+          })
+        }
 
-      // If preferred location not found or for managers, find assigned location
-      if (!assignedLocation) {
-        assignedLocation = await prisma.location.findFirst({
-          where: {
-            ...(user.businessId ? { businessId: user.businessId } : {}),
-            OR: [
-              { managerId: user.id },
-              { businessOwnerId: user.id },
-            ],
-            status: "active",
-          },
-          orderBy: { name: "asc" },
-          select: {
-            id: true,
-            name: true,
-            town: true,
-          },
-        })
+        // If preferred location not found or for managers, find assigned location
+        if (!assignedLocation) {
+          assignedLocation = await prisma.location.findFirst({
+            where: {
+              ...(user.businessId ? { businessId: user.businessId } : {}),
+              OR: [
+                { managerId: user.id },
+                { businessOwnerId: user.id },
+              ],
+              status: "active",
+            },
+            orderBy: { name: "asc" },
+            select: {
+              id: true,
+              name: true,
+              town: true,
+            },
+          })
+        }
       }
 
       const locationId = assignedLocation?.id ?? authUser.locationId ?? null
@@ -179,14 +199,31 @@ export async function GET(request: Request) {
         primarySite: {
           select: { id: true, name: true, town: true },
         },
+        business: {
+          select: { status: true },
+        },
       },
     })
 
     if (employee) {
+      if (employee.business && (employee.business.status === "suspended" || employee.business.status === "cancelled")) {
+        const res = NextResponse.json(
+          {
+            success: false,
+            code: employee.business.status === "suspended" ? "BUSINESS_DEACTIVATED" : "BUSINESS_ARCHIVED",
+            message: "Your business account has been deactivated.",
+          },
+          { status: 401 }
+        )
+        res.headers.set("Set-Cookie", getClearSessionCookieHeader())
+        return res
+      }
+
       return NextResponse.json({
         success: true,
         user: {
           id: employee.id,
+          businessId: employee.businessId ?? null,
           employeeId: employee.id,
           name: `${employee.firstName} ${employee.lastName}`,
           firstName: employee.firstName,

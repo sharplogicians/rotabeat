@@ -56,7 +56,6 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
   const [city, setCity] = React.useState(site?.city ?? "")
   const [postalCode, setPostalCode] = React.useState(site?.postalCode ?? "")
   const [phone, setPhone] = React.useState(site?.phone ?? "")
-  const [email, setEmail] = React.useState(site?.email ?? "")
   const [status, setStatus] = React.useState<Site["status"]>(site?.status ?? "active")
 
   const [submitting, setSubmitting] = React.useState(false)
@@ -72,7 +71,6 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
       setCity(site?.city ?? "")
       setPostalCode(site?.postalCode ?? "")
       setPhone(site?.phone ?? "")
-      setEmail(site?.email ?? "")
       setStatus(site?.status ?? "active")
       setErrors({})
     }
@@ -107,19 +105,6 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
       }
     }
 
-    if (email.trim()) {
-      if (!email.includes("@")) {
-        next.email = "Enter a valid email address."
-      } else {
-        const isEmailDuplicate = state.sites.some(
-          (s) => (!site || s.id !== site.id) && s.email && s.email.trim().toLowerCase() === email.trim().toLowerCase()
-        )
-        if (isEmailDuplicate) {
-          next.email = "A location with this email address already exists."
-        }
-      }
-    }
-
     setErrors(next)
     return Object.keys(next).length === 0
   }
@@ -139,7 +124,6 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
         city: city.trim() || town.trim(),
         postalCode: postalCode.trim(),
         phone: phone.trim(),
-        email: email.trim(),
         managerId: null,
         businessOwnerId: actor.id,
         status,
@@ -169,7 +153,7 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
         postalCode: postalCode.trim(),
         country: "UK",
         phone: phone.trim(),
-        email: email.trim(),
+        email: site?.email ?? "",
         managerId: "",
         businessOwnerId: actor.id,
         timeZone: site?.timeZone ?? "Europe/London",
@@ -281,36 +265,21 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <Field data-invalid={Boolean(errors.phone)}>
-                <FieldLabel htmlFor="site-phone">Phone number</FieldLabel>
-                <Input
-                  id="site-phone"
-                  type="tel"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={13}
-                  placeholder="Numbers only"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 13))}
-                  aria-invalid={Boolean(errors.phone)}
-                />
-                {errors.phone && <FieldDescription className="text-destructive text-xs">{errors.phone}</FieldDescription>}
-              </Field>
-
-              <Field data-invalid={Boolean(errors.email)}>
-                <FieldLabel htmlFor="site-email">Email address</FieldLabel>
-                <Input
-                  id="site-email"
-                  type="email"
-                  placeholder="leeds@northerntable.co.uk"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  aria-invalid={Boolean(errors.email)}
-                />
-                {errors.email && <FieldDescription className="text-destructive text-xs">{errors.email}</FieldDescription>}
-              </Field>
-            </div>
+            <Field data-invalid={Boolean(errors.phone)}>
+              <FieldLabel htmlFor="site-phone">Phone number</FieldLabel>
+              <Input
+                id="site-phone"
+                type="tel"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={13}
+                placeholder="Numbers only"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 13))}
+                aria-invalid={Boolean(errors.phone)}
+              />
+              {errors.phone && <FieldDescription className="text-destructive text-xs">{errors.phone}</FieldDescription>}
+            </Field>
 
             <Field orientation="horizontal">
               <FieldLabel htmlFor="site-status">Status</FieldLabel>

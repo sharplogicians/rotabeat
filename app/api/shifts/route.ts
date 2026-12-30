@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { shiftSpanMinutes } from "@/lib/calc"
 import { getWeekStart, isoDate } from "@/lib/date-utils"
-import { getApiUser, enforceSiteAccess } from "@/lib/auth-guard"
+import { getApiUser, enforceSiteAccess, enforceBusinessActive } from "@/lib/auth-guard"
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 
@@ -20,6 +20,11 @@ export async function GET(request: Request) {
         { success: false, message: "Authentication with business context required." },
         { status: 401 }
       )
+    }
+    try {
+      await enforceBusinessActive(user)
+    } catch (err: any) {
+      if (err instanceof Response || (err && err.status)) return err
     }
     let effectiveSiteId = rawSiteId
 
@@ -132,6 +137,7 @@ export async function POST(request: Request) {
     }
 
     try {
+      await enforceBusinessActive(user)
       await enforceActiveSubscription(user)
     } catch (err: any) {
       if (err instanceof Response || (err && err.status)) return err

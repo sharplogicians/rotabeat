@@ -38,6 +38,7 @@ import { useRouter, usePathname } from "next/navigation"
 import { RotaBeatLogo, RotaBeatIcon } from "@/components/brand/rotabeat-logo"
 
 const ROLE_LABELS: Record<Role, string> = {
+  super_admin: "Super Admin",
   business_owner: "Business Owner",
   head_office: "Business Owner",
   manager: "Site Manager",
