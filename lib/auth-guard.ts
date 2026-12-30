@@ -11,20 +11,7 @@ export interface AuthUser {
   sessionVersion?: number
 }
 
-/**
- * Validates route access based on user role.
- * Employees can ONLY access their attendance clock portal (/attendance/clock).
- * Business Owners, Head Office, & Managers can access management routes.
- */
-export function canAccessRoute(role: string, pathname: string): boolean {
-  if (role === "employee") {
-    if (pathname === "/attendance/clock" || pathname === "/dashboard" || pathname === "/login") {
-      return true
-    }
-    return false
-  }
-  return true
-}
+export { canAccessRoute } from "@/lib/route-access"
 
 /**
  * Validates if the authenticated user has permission to access the requested location ID.
