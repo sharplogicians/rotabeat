@@ -74,11 +74,14 @@ const signupSchema = z
       }),
     password: z
       .string()
-      .min(10, "Password must be at least 10 characters long.")
+      .min(8, "Password must be at least 8 characters long.")
       .max(128, "Password is too long.")
-      .refine((v) => /[a-z]/.test(v), "Password must contain at least one lowercase letter.")
       .refine((v) => /[A-Z]/.test(v), "Password must contain at least one uppercase letter.")
-      .refine((v) => /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(v), "Password must contain at least one number or symbol."),
+      .refine((v) => /[a-z]/.test(v), "Password must contain at least one lowercase letter.")
+      .refine(
+        (v) => /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(v),
+        "Password must contain at least one special character."
+      ),
     confirmPassword: z.string(),
     timeZone: z
       .string()

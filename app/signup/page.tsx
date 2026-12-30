@@ -31,10 +31,10 @@ type FieldErrors = Record<string, string>
 
 function evaluatePasswordStrength(password: string) {
   const checks = {
-    length: password.length >= 10,
-    lower: /[a-z]/.test(password),
+    length: password.length >= 8,
     upper: /[A-Z]/.test(password),
-    numberOrSymbol: /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password),
+    lower: /[a-z]/.test(password),
+    special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password),
   }
   const score = Object.values(checks).filter(Boolean).length
   const label =
@@ -703,7 +703,7 @@ export default function SignupPage() {
                         id="password"
                         type={showPassword ? "text" : "password"}
                         autoComplete="new-password"
-                        placeholder="At least 10 characters"
+                        placeholder="At least 8 characters"
                         value={password}
                         onChange={(e) => {
                           setPassword(e.target.value)
@@ -725,8 +725,8 @@ export default function SignupPage() {
                     </div>
 
                     {/* Password strength bar & requirements */}
-                    {password.length > 0 && (
-                      <div className="mt-2 space-y-2">
+                    <div className="mt-2 space-y-2">
+                      {password.length > 0 && (
                         <div className="flex items-center gap-2">
                           <div className="flex-1 grid grid-cols-4 gap-1 h-1.5">
                             {[1, 2, 3, 4].map((step) => (
@@ -739,25 +739,25 @@ export default function SignupPage() {
                           </div>
                           <span className="text-[11px] font-medium text-muted-foreground">{strength.label}</span>
                         </div>
-                        <div className="grid grid-cols-2 gap-1 text-[11px]">
-                          {[
-                            { ok: strength.checks.length, text: "10+ characters" },
-                            { ok: strength.checks.upper, text: "Uppercase letter" },
-                            { ok: strength.checks.lower, text: "Lowercase letter" },
-                            { ok: strength.checks.numberOrSymbol, text: "Number or symbol" },
-                          ].map((rule) => (
-                            <span
-                              key={rule.text}
-                              className={`flex items-center gap-1 ${rule.ok ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
-                                }`}
-                            >
-                              <Check className={`size-3 ${rule.ok ? "opacity-100" : "opacity-30"}`} />
-                              {rule.text}
-                            </span>
-                          ))}
-                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-1 text-[11px]">
+                        {[
+                          { ok: strength.checks.length, text: "8+ characters" },
+                          { ok: strength.checks.upper, text: "Uppercase letter (A–Z)" },
+                          { ok: strength.checks.lower, text: "Lowercase letter (a–z)" },
+                          { ok: strength.checks.special, text: "Special character (!@#$...)" },
+                        ].map((rule) => (
+                          <span
+                            key={rule.text}
+                            className={`flex items-center gap-1 ${rule.ok ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-muted-foreground"
+                              }`}
+                          >
+                            <Check className={`size-3 shrink-0 ${rule.ok ? "opacity-100" : "opacity-35"}`} />
+                            {rule.text}
+                          </span>
+                        ))}
                       </div>
-                    )}
+                    </div>
                     {fieldErrors.password && (
                       <p className="text-xs text-destructive mt-1">{fieldErrors.password}</p>
                     )}

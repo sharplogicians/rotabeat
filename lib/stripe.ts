@@ -233,6 +233,8 @@ export async function createPaygCheckoutSession(params: {
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     customer: customerId,
+    currency: "gbp",
+    adaptive_pricing: { enabled: false },
     line_items: [lineItem],
     payment_method_collection: "always",
     allow_promotion_codes: true,
