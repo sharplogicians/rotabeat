@@ -147,16 +147,19 @@ model Subscription {
   planCode             String             @default("payg_standard")
   billingModel         String             @default("payg")
   status               SubscriptionStatus @default(trial)
-  unitPricePence       Int                @default(400) // £4.00 per active employee/month
-  minBillableEmployees Int                @default(10)
-  minMonthlyPence      Int                @default(4000) // £40.00 minimum monthly floor
-  trialEndsAt          DateTime?
-  currentPeriodStart   DateTime?
-  currentPeriodEnd     DateTime?
-  stripeCustomerId     String?            @unique
-  stripeSubscriptionId String?            @unique
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
+  unitPricePence        Int                @default(400) // £4.00 per active employee/month
+  minBillableEmployees  Int                @default(0)   // No minimum employee floor
+  minMonthlyPence       Int                @default(0)   // No minimum monthly charge
+  trialEndsAt           DateTime?
+  currentPeriodStart    DateTime?
+  currentPeriodEnd      DateTime?
+  stripeCustomerId      String?            @unique
+  stripeSubscriptionId  String?            @unique
+  paymentMethodAttached Boolean            @default(false)
+  paymentMethodBrand    String?
+  paymentMethodLast4    String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
 }
 
 model UsageSnapshot {
@@ -199,6 +202,8 @@ model Location {
   businessOwner   User           @relation(fields: [businessOwnerId], references: [id], onDelete: Cascade)
   managerId       String?        @unique
   name            String
+  code            String?
+  nextEmployeeSeq Int            @default(1)
   town            String
   address         String
   city            String?
@@ -222,6 +227,7 @@ model Location {
   auditEvents     AuditEvent[]
 
   @@unique([businessId, name])
+  @@unique([businessId, code])
   @@index([businessId])
   @@index([businessOwnerId])
 }

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getApiUser, enforceBusinessActive } from "@/lib/auth-guard"
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
+import { isValidLocationCode, normalizeLocationCode } from "@/lib/location-code"
+import { generateUniqueLocationCode } from "@/lib/location-code-server"
 
 // GET /api/locations — List locations scoped to authenticated user's business
 export async function GET(request: Request) {
@@ -70,6 +72,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       name,
+      code: rawCode,
       town,
       address,
       city,
@@ -141,10 +144,36 @@ export async function POST(request: Request) {
       }
     }
 
+    // Location ID Prefix / Code (e.g. BIR -> BIR-001, BIR-002...)
+    let locationCode: string
+    if (typeof rawCode === "string" && rawCode.trim()) {
+      const normalized = normalizeLocationCode(rawCode)
+      if (!isValidLocationCode(normalized)) {
+        return NextResponse.json(
+          { success: false, message: "Location code must be 2–6 letters or numbers (e.g. BIR, MAN, BLC)." },
+          { status: 400 }
+        )
+      }
+      const existingCode = await prisma.location.findFirst({
+        where: { businessId: user.businessId, code: normalized },
+      })
+      if (existingCode) {
+        return NextResponse.json(
+          { success: false, message: `Location code "${normalized}" is already used by ${existingCode.name}.` },
+          { status: 400 }
+        )
+      }
+      locationCode = normalized
+    } else {
+      locationCode = await generateUniqueLocationCode(prisma, user.businessId, name.trim(), town.trim())
+    }
+
     const newLocation = await prisma.location.create({
       data: {
         businessId: user.businessId,
         name: name.trim(),
+        code: locationCode,
+        nextEmployeeSeq: 1,
         town: town.trim(),
         address: address.trim(),
         city: city?.trim() || town.trim(),
@@ -202,6 +231,7 @@ export async function PUT(request: Request) {
     const {
       id,
       name,
+      code: rawCode,
       town,
       address,
       city,
@@ -270,10 +300,44 @@ export async function PUT(request: Request) {
       }
     }
 
+    // Location ID Prefix / Code check if provided or missing
+    let updatedCode = existingLoc.code
+    if (typeof rawCode === "string" && rawCode.trim()) {
+      const normalized = normalizeLocationCode(rawCode)
+      if (!isValidLocationCode(normalized)) {
+        return NextResponse.json(
+          { success: false, message: "Location code must be 2–6 letters or numbers (e.g. BIR, MAN, BLC)." },
+          { status: 400 }
+        )
+      }
+      if (normalized !== existingLoc.code) {
+        const duplicateCode = await prisma.location.findFirst({
+          where: { businessId: user.businessId, code: normalized, NOT: { id } },
+        })
+        if (duplicateCode) {
+          return NextResponse.json(
+            { success: false, message: `Location code "${normalized}" is already used by ${duplicateCode.name}.` },
+            { status: 400 }
+          )
+        }
+      }
+      updatedCode = normalized
+    } else if (!existingLoc.code) {
+      updatedCode = await generateUniqueLocationCode(
+        prisma,
+        user.businessId,
+        name ? name.trim() : existingLoc.name,
+        town ? town.trim() : existingLoc.town,
+        undefined,
+        id
+      )
+    }
+
     const updatedLocation = await prisma.location.update({
       where: { id },
       data: {
         name: name ? name.trim() : existingLoc.name,
+        code: updatedCode,
         town: town ? town.trim() : existingLoc.town,
         address: address ? address.trim() : existingLoc.address,
         city: city !== undefined ? city.trim() : existingLoc.city,

@@ -65,8 +65,8 @@ export async function GET(request: Request) {
         const est = calculatePaygEstimate({
           peakActiveEmployees: activeMap.get(b.id) ?? 0,
           unitPricePence: b.subscription?.unitPricePence ?? 400,
-          minBillableEmployees: b.subscription?.minBillableEmployees ?? 10,
-          minMonthlyPence: b.subscription?.minMonthlyPence ?? 4000,
+          minBillableEmployees: b.subscription?.minBillableEmployees ?? 0,
+          minMonthlyPence: b.subscription?.minMonthlyPence ?? 0,
         })
         estimatedMonthlyRevenuePence += est.totalPence
       } else if (b.status === "trial") {

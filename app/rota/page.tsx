@@ -45,6 +45,8 @@ import {
   AlertTriangle,
   Clock,
   Calendar,
+  CreditCard,
+  ShieldCheck,
 } from "lucide-react"
 import type { Employee, Shift } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -76,6 +78,76 @@ export default function RotaPage() {
   const [copyConfirmOpen, setCopyConfirmOpen] = React.useState(false)
   const [publishModalOpen, setPublishModalOpen] = React.useState(false)
   const [activeConflicts, setActiveConflicts] = React.useState<ShiftConflict[]>([])
+  const [cardRequiredModal, setCardRequiredModal] = React.useState<{
+    trialEndsAt: string | null
+    activeEmployees: number
+    estimatedMonthlyPence: number
+    unitPricePence: number
+    message: string
+  } | null>(null)
+  const [checkoutLaunching, setCheckoutLaunching] = React.useState(false)
+
+  // Verify Stripe card setup when redirected back to /rota from Checkout
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const checkout = params.get("checkout")
+    const sessionId = params.get("session_id")
+    if (!checkout) return
+
+    if (checkout === "cancelled") {
+      toast.info("Card setup cancelled. No payment was taken.")
+      router.replace("/rota")
+      return
+    }
+
+    if (checkout === "success" && sessionId) {
+      ;(async () => {
+        try {
+          const res = await fetch(apiUrl("/api/billing/verify-session"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId }),
+          })
+          const data = await res.json().catch(() => null)
+          if (res.ok && data?.success) {
+            toast.success(
+              data.message ||
+                "Card saved! £0.00 charged today — you can now publish your rota."
+            )
+          } else {
+            toast.error(data?.message || "Could not verify billing session.")
+          }
+        } catch {
+          toast.error("Failed to verify billing session.")
+        } finally {
+          router.replace("/rota")
+        }
+      })()
+    }
+  }, [router])
+
+  async function handleLaunchTrialCardCheckout() {
+    if (checkoutLaunching) return
+    setCheckoutLaunching(true)
+    try {
+      const res = await fetch(apiUrl("/api/billing/checkout"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ returnTo: "/rota" }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.url) {
+        toast.error(data?.message || "Unable to open Stripe Checkout.")
+        return
+      }
+      window.location.href = data.url
+    } catch {
+      toast.error("Failed to start billing setup.")
+    } finally {
+      setCheckoutLaunching(false)
+    }
+  }
 
   // Load employees for current site
   const employees = React.useMemo(() => {
@@ -268,6 +340,19 @@ export default function RotaPage() {
         setStatusBeforeLock("published")
         dispatch({ type: "SET_ROTA_STATUS", siteId: site.id, weekStart, status: "published" })
         toast.success(`Published rota for ${formatWeekRange(weekStart)}`)
+      } else if (data.code === "PAYMENT_METHOD_REQUIRED") {
+        setCardRequiredModal({
+          trialEndsAt: data.trialEndsAt || null,
+          activeEmployees: typeof data.activeEmployees === "number" ? data.activeEmployees : employees.length,
+          estimatedMonthlyPence:
+            typeof data.estimatedMonthlyPence === "number"
+              ? data.estimatedMonthlyPence
+              : employees.length * 400,
+          unitPricePence: typeof data.unitPricePence === "number" ? data.unitPricePence : 400,
+          message:
+            data.message ||
+            "Please add your payment card before publishing your rota. £0.00 is charged today.",
+        })
       } else {
         toast.error(data.message || "Failed to publish rota.")
       }
@@ -841,6 +926,81 @@ export default function RotaPage() {
             >
               {attendancePopupState?.shift ? "Edit Shift Anyway" : "Add Shift to Rota"}
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Card Required Before Publishing Rota (7-Day Free Trial) */}
+      <AlertDialog
+        open={Boolean(cardRequiredModal)}
+        onOpenChange={(open) => !open && !checkoutLaunching && setCardRequiredModal(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <CreditCard className="size-5 text-indigo-600" />
+              Add Billing Card to Publish Rota
+            </AlertDialogTitle>
+            <AlertDialogDescription render={<div />} className="space-y-3 pt-1 text-sm">
+              <p className="text-muted-foreground">
+                {cardRequiredModal?.message}
+              </p>
+
+              {cardRequiredModal && (
+                <div className="rounded-lg border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/30 p-3.5 text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Due today:</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">£0.00</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">After 7-day trial:</span>
+                    <span className="font-semibold text-foreground">
+                      {cardRequiredModal.activeEmployees} active{" "}
+                      {cardRequiredModal.activeEmployees === 1 ? "employee" : "employees"} × £
+                      {(cardRequiredModal.unitPricePence / 100).toFixed(2)} = £
+                      {(cardRequiredModal.estimatedMonthlyPence / 100).toFixed(2)}/mo
+                    </span>
+                  </div>
+                  {cardRequiredModal.trialEndsAt && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">First payment date:</span>
+                      <span className="font-semibold text-foreground">
+                        {new Date(cardRequiredModal.trialEndsAt).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-1 border-t border-indigo-200/60 dark:border-indigo-900/50">
+                    <ShieldCheck className="size-3.5 text-emerald-600 shrink-0" />
+                    No minimum employee count. Cancel anytime before your trial ends to avoid any charge.
+                  </p>
+                </div>
+              )}
+
+              {!isOwnerOrAdmin && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md p-2.5">
+                  Please contact your Business Owner to add a payment card in Billing so rotas can be published.
+                </p>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={checkoutLaunching}>Cancel</AlertDialogCancel>
+            {isOwnerOrAdmin ? (
+              <Button
+                className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                onClick={handleLaunchTrialCardCheckout}
+                disabled={checkoutLaunching}
+              >
+                <CreditCard className="size-4 mr-1.5" />
+                {checkoutLaunching ? "Opening Stripe…" : "Add Card (£0 Today)"}
+              </Button>
+            ) : (
+              <AlertDialogAction onClick={() => setCardRequiredModal(null)}>OK</AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

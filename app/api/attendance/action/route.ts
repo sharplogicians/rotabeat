@@ -95,19 +95,48 @@ export async function POST(request: Request) {
 
     const actionType = action as AttendanceActionType
 
-    // Fetch employee from database by id, employeeNumber, or email
+    // Fetch employee from database by id, employeeNumber, or email.
+    // When siteId is provided, scope employeeNumber matching to that site's business so
+    // two businesses sharing a location prefix (e.g. MAN-001) can never collide.
     const cleanId = rawIdentifier.toLowerCase()
-    const employee = await prisma.employee.findFirst({
-      where: {
-        OR: [
-          { id: rawIdentifier },
-          { employeeNumber: rawIdentifier },
-          { employeeNumber: rawIdentifier.toUpperCase() },
-          { email: cleanId },
-        ],
-      },
-      include: { primarySite: true },
-    })
+    const upperId = rawIdentifier.toUpperCase()
+    let scopedBusinessId: string | null = null
+    if (siteId && typeof siteId === "string" && siteId.trim()) {
+      const siteRecord = await prisma.location.findUnique({
+        where: { id: siteId.trim() },
+        select: { businessId: true },
+      })
+      scopedBusinessId = siteRecord?.businessId ?? null
+    }
+
+    const employee =
+      (scopedBusinessId
+        ? await prisma.employee.findFirst({
+            where: {
+              businessId: scopedBusinessId,
+              OR: [
+                { id: rawIdentifier },
+                { employeeNumber: rawIdentifier },
+                { employeeNumber: upperId },
+                { email: cleanId },
+              ],
+            },
+            include: { primarySite: true },
+          })
+        : null) ||
+      (!scopedBusinessId
+        ? await prisma.employee.findFirst({
+            where: {
+              OR: [
+                { id: rawIdentifier },
+                { employeeNumber: rawIdentifier },
+                { employeeNumber: upperId },
+                { email: cleanId },
+              ],
+            },
+            include: { primarySite: true },
+          })
+        : null)
 
     if (!employee) {
       return NextResponse.json(

@@ -65,7 +65,7 @@ export function SubscriptionBanner() {
             <strong>
               {status.trialDaysRemaining} {status.trialDaysRemaining === 1 ? "day" : "days"} left
             </strong>{" "}
-            in your 7-day free trial. Activate Pay-As-You-Go billing (£4/active employee, £40/mo min) to keep uninterrupted access.
+            in your 7-day free trial. Add a payment card (£4/active employee/mo, no minimum) — £0.00 is charged until your trial ends.
           </span>
         </div>
         {status.canManageBilling && (

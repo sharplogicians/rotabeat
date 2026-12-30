@@ -85,14 +85,76 @@ export async function getOrCreateStripeCustomer(params: {
   return customer.id
 }
 
+const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000
+
+function sanitizeReturnPath(returnTo?: string | null): string {
+  if (!returnTo || typeof returnTo !== "string") return "/billing"
+  const trimmed = returnTo.trim()
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/billing"
+  return trimmed.split("?")[0] || "/billing"
+}
+
+function buildPaygLineItem(quantity: number, unitAmount: number): Stripe.Checkout.SessionCreateParams.LineItem {
+  const configuredPriceId = process.env.STRIPE_PAYG_PRICE_ID?.trim()
+  if (configuredPriceId) {
+    return {
+      price: configuredPriceId,
+      quantity,
+    }
+  }
+  return {
+    quantity,
+    price_data: {
+      currency: "gbp",
+      unit_amount: unitAmount,
+      recurring: { interval: "month" },
+      product_data: {
+        name: "RotaBeat Pay-As-You-Go Workforce Plan",
+        description:
+          "£4.00 per active employee/month — no minimum employee count. Owner & Head Office accounts are free; inactive or left staff are never billed.",
+      },
+    },
+  }
+}
+
+async function extractCardSummary(stripe: Stripe, paymentMethodRef: any): Promise<{
+  attached: boolean
+  brand: string | null
+  last4: string | null
+}> {
+  try {
+    if (!paymentMethodRef) return { attached: false, brand: null, last4: null }
+    const pm =
+      typeof paymentMethodRef === "string"
+        ? await stripe.paymentMethods.retrieve(paymentMethodRef)
+        : paymentMethodRef
+    if (pm?.card) {
+      return {
+        attached: true,
+        brand: pm.card.brand || null,
+        last4: pm.card.last4 || null,
+      }
+    }
+    return { attached: Boolean(pm?.id), brand: null, last4: null }
+  } catch {
+    return { attached: false, brand: null, last4: null }
+  }
+}
+
 /**
  * Creates a Stripe Checkout Session for RotaBeat Pay-As-You-Go monthly billing.
- * Quantity is initialized to max(10, peakActiveEmployees) at £4.00/employee/month.
+ * - NO 10-employee minimum: quantity = max(1, peakActiveEmployees) at £4.00/employee/month.
+ * - During an active 7-day free trial: collects the card with £0.00 charged today and
+ *   schedules billing automatically for when trialEndsAt is reached.
+ * - If less than 48 hours remain in the trial, uses Checkout `mode: "setup"` (Stripe
+ *   Checkout requires >=48h for `trial_end`), then creates the trialing subscription
+ *   for the exact remaining time upon completion.
  */
 export async function createPaygCheckoutSession(params: {
   businessId: string
   ownerEmail: string
   origin?: string
+  returnTo?: string
 }) {
   const stripe = getStripeClient()
   const summary = await getBusinessBillingSummary(params.businessId)
@@ -100,59 +162,90 @@ export async function createPaygCheckoutSession(params: {
     throw new Error("Business not found.")
   }
 
+  const subRecord = await prisma.subscription.findUnique({
+    where: { businessId: params.businessId },
+    select: {
+      stripeCustomerId: true,
+      stripeSubscriptionId: true,
+      status: true,
+      trialEndsAt: true,
+    },
+  })
+
   const customerId = await getOrCreateStripeCustomer({
     businessId: summary.business.id,
     businessName: summary.business.name,
     ownerEmail: params.ownerEmail,
-    existingCustomerId: (
-      await prisma.subscription.findUnique({
-        where: { businessId: params.businessId },
-        select: { stripeCustomerId: true },
-      })
-    )?.stripeCustomerId,
+    existingCustomerId: subRecord?.stripeCustomerId,
   })
 
-  const quantity = Math.max(
-    summary.subscription.minBillableEmployees || PAYG_MIN_BILLABLE_EMPLOYEES,
-    summary.estimate.billableEmployees
-  )
+  // Stripe subscriptions require quantity >= 1; daily metering syncs the exact active count.
+  const quantity = Math.max(1, summary.estimate.billableEmployees)
   const unitAmount = summary.subscription.unitPricePence || PAYG_UNIT_PRICE_PENCE
   const origin = getAppOrigin(params.origin)
+  const returnPath = sanitizeReturnPath(params.returnTo)
 
-  const configuredPriceId = process.env.STRIPE_PAYG_PRICE_ID?.trim()
+  const trialEndsAt = subRecord?.trialEndsAt ? new Date(subRecord.trialEndsAt) : null
+  const nowMs = Date.now()
+  const remainingTrialMs =
+    subRecord?.status === "trial" && trialEndsAt ? trialEndsAt.getTime() - nowMs : 0
+  const hasActiveTrial = remainingTrialMs > 60 * 1000 // at least 1 minute remaining
 
-  const lineItem: Stripe.Checkout.SessionCreateParams.LineItem = configuredPriceId
-    ? {
-        price: configuredPriceId,
-        quantity,
-      }
-    : {
-        quantity,
-        price_data: {
-          currency: "gbp",
-          unit_amount: unitAmount,
-          recurring: { interval: "month" },
-          product_data: {
-            name: "RotaBeat Pay-As-You-Go Workforce Plan",
-            description:
-              "£4.00 per active employee/month (£40.00/month minimum covering up to 10 active staff). Owner & Head Office accounts free.",
-          },
+  // Case B: Active trial with < 48h remaining -> Setup mode (save card now, create trialing sub for exact remaining hours)
+  if (hasActiveTrial && remainingTrialMs < FORTY_EIGHT_HOURS_MS && trialEndsAt) {
+    const setupSession = await stripe.checkout.sessions.create({
+      mode: "setup",
+      customer: customerId,
+      currency: "gbp",
+      success_url: `${origin}${returnPath}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}${returnPath}?checkout=cancelled`,
+      metadata: {
+        businessId: summary.business.id,
+        planCode: summary.subscription.planCode,
+        flow: "trial_card_setup",
+        trialEndsAt: trialEndsAt.toISOString(),
+        quantity: String(quantity),
+      },
+      setup_intent_data: {
+        metadata: {
+          businessId: summary.business.id,
+          planCode: summary.subscription.planCode,
         },
-      }
+      },
+    })
+
+    return {
+      sessionId: setupSession.id,
+      url: setupSession.url,
+      quantity,
+      unitAmount,
+      mode: "setup" as const,
+      trialEndsAt: trialEndsAt.toISOString(),
+    }
+  }
+
+  // Case A (active trial >= 48h -> £0 due today, first payment on trialEndsAt)
+  // Case C (trial expired / no trial -> charge immediately)
+  const lineItem = buildPaygLineItem(quantity, unitAmount)
+  const trialEndUnix =
+    hasActiveTrial && trialEndsAt ? Math.floor(trialEndsAt.getTime() / 1000) : undefined
 
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     customer: customerId,
     line_items: [lineItem],
+    payment_method_collection: "always",
     allow_promotion_codes: true,
     billing_address_collection: "auto",
-    success_url: `${origin}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/billing?checkout=cancelled`,
+    success_url: `${origin}${returnPath}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}${returnPath}?checkout=cancelled`,
     metadata: {
       businessId: summary.business.id,
       planCode: summary.subscription.planCode,
+      flow: trialEndUnix ? "trial_subscription" : "immediate_subscription",
     },
     subscription_data: {
+      ...(trialEndUnix ? { trial_end: trialEndUnix } : {}),
       metadata: {
         businessId: summary.business.id,
         planCode: summary.subscription.planCode,
@@ -165,6 +258,8 @@ export async function createPaygCheckoutSession(params: {
     url: session.url,
     quantity,
     unitAmount,
+    mode: "subscription" as const,
+    trialEndsAt: trialEndUnix && trialEndsAt ? trialEndsAt.toISOString() : null,
   }
 }
 
@@ -218,7 +313,7 @@ export async function syncStripeSubscriptionQuantity(businessId: string): Promis
   const summary = await getBusinessBillingSummary(businessId)
   if (!summary) return { synced: false, reason: "Business not found" }
 
-  const targetQuantity = summary.estimate.billableEmployees
+  const targetQuantity = Math.max(1, summary.estimate.billableEmployees)
   const stripe = getStripeClient()
 
   const stripeSub = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId)
@@ -277,7 +372,7 @@ export async function handleStripeWebhookEvent(event: {
       const businessId: string | undefined = obj?.metadata?.businessId
       const stripeCustomerId: string | undefined =
         typeof obj?.customer === "string" ? obj.customer : obj?.customer?.id
-      const stripeSubscriptionId: string | undefined =
+      let stripeSubscriptionId: string | undefined =
         typeof obj?.subscription === "string" ? obj.subscription : obj?.subscription?.id
 
       if (!businessId) {
@@ -285,15 +380,124 @@ export async function handleStripeWebhookEvent(event: {
         return { handled: false, reason: "missing_business_id" }
       }
 
+      const existingSub = await prisma.subscription.findUnique({
+        where: { businessId },
+        select: {
+          status: true,
+          planCode: true,
+          unitPricePence: true,
+          trialEndsAt: true,
+          stripeSubscriptionId: true,
+        },
+      })
+
       let currentPeriodStart: Date | null = null
       let currentPeriodEnd: Date | null = null
+      let localSubscriptionStatus: SubscriptionStatus = "active"
+      let localBusinessStatus: BusinessStatus = "active"
+      let cardInfo = { attached: false, brand: null as string | null, last4: null as string | null }
 
-      if (stripeSubscriptionId && isStripeConfigured()) {
+      // Setup mode flow (< 48h remaining in trial): save card + create trialing subscription for exact remaining time
+      if (obj?.mode === "setup" && isStripeConfigured()) {
+        const stripe = getStripeClient()
+        const setupIntentId =
+          typeof obj?.setup_intent === "string" ? obj.setup_intent : obj?.setup_intent?.id
+
+        if (setupIntentId && stripeCustomerId) {
+          const setupIntent = await stripe.setupIntents.retrieve(setupIntentId, {
+            expand: ["payment_method"],
+          })
+          const pmId =
+            typeof setupIntent.payment_method === "string"
+              ? setupIntent.payment_method
+              : setupIntent.payment_method?.id
+
+          if (pmId) {
+            cardInfo = await extractCardSummary(stripe, setupIntent.payment_method)
+            await stripe.customers.update(stripeCustomerId, {
+              invoice_settings: { default_payment_method: pmId },
+            })
+
+            const existingStripeSubId = stripeSubscriptionId || existingSub?.stripeSubscriptionId
+            if (!existingStripeSubId) {
+              const qty = Math.max(1, Number(obj?.metadata?.quantity || 1))
+              const unitAmount = existingSub?.unitPricePence || PAYG_UNIT_PRICE_PENCE
+              const configuredPriceId = process.env.STRIPE_PAYG_PRICE_ID?.trim()
+              const subItem: Stripe.SubscriptionCreateParams.Item = configuredPriceId
+                ? { price: configuredPriceId, quantity: qty }
+                : {
+                    quantity: qty,
+                    price_data: {
+                      currency: "gbp",
+                      unit_amount: unitAmount,
+                      recurring: { interval: "month" },
+                      product: await (async () => {
+                        const products = await stripe.products.list({ active: true, limit: 20 })
+                        const found = products.data.find((p) => p.metadata?.planCode === "payg_standard")
+                        if (found) return found.id
+                        const created = await stripe.products.create({
+                          name: "RotaBeat Pay-As-You-Go Workforce Plan",
+                          description: "£4.00 per active employee/month — no minimum employee count.",
+                          metadata: { planCode: "payg_standard" },
+                        })
+                        return created.id
+                      })(),
+                    },
+                  }
+
+              const trialEndDate = obj?.metadata?.trialEndsAt
+                ? new Date(obj.metadata.trialEndsAt)
+                : existingSub?.trialEndsAt
+                  ? new Date(existingSub.trialEndsAt)
+                  : null
+              const trialEndUnix =
+                trialEndDate && trialEndDate.getTime() > Date.now() + 60 * 1000
+                  ? Math.floor(trialEndDate.getTime() / 1000)
+                  : undefined
+
+              const createdSub = await stripe.subscriptions.create({
+                customer: stripeCustomerId,
+                items: [subItem],
+                default_payment_method: pmId,
+                ...(trialEndUnix ? { trial_end: trialEndUnix } : {}),
+                metadata: {
+                  businessId,
+                  planCode: existingSub?.planCode || "payg_standard",
+                },
+              })
+
+              stripeSubscriptionId = createdSub.id
+              const mapped = mapStripeStatusToLocal(createdSub.status)
+              localSubscriptionStatus = mapped.subscriptionStatus
+              localBusinessStatus = mapped.businessStatus
+              const period = extractPeriodDates(createdSub)
+              currentPeriodStart = period.currentPeriodStart
+              currentPeriodEnd = period.currentPeriodEnd
+            } else {
+              stripeSubscriptionId = existingStripeSubId
+              const existingStripeSub = await stripe.subscriptions.retrieve(existingStripeSubId)
+              const mapped = mapStripeStatusToLocal(existingStripeSub.status)
+              localSubscriptionStatus = mapped.subscriptionStatus
+              localBusinessStatus = mapped.businessStatus
+              const period = extractPeriodDates(existingStripeSub)
+              currentPeriodStart = period.currentPeriodStart
+              currentPeriodEnd = period.currentPeriodEnd
+            }
+          }
+        }
+      } else if (stripeSubscriptionId && isStripeConfigured()) {
         try {
-          const stripeSub = await getStripeClient().subscriptions.retrieve(stripeSubscriptionId)
+          const stripe = getStripeClient()
+          const stripeSub = await stripe.subscriptions.retrieve(stripeSubscriptionId, {
+            expand: ["default_payment_method"],
+          })
+          const mapped = mapStripeStatusToLocal(stripeSub.status)
+          localSubscriptionStatus = mapped.subscriptionStatus
+          localBusinessStatus = mapped.businessStatus
           const period = extractPeriodDates(stripeSub)
           currentPeriodStart = period.currentPeriodStart
           currentPeriodEnd = period.currentPeriodEnd
+          cardInfo = await extractCardSummary(stripe, stripeSub.default_payment_method)
         } catch (err) {
           logger.error("STRIPE_WEBHOOK retrieve subscription", err)
         }
@@ -303,16 +507,19 @@ export async function handleStripeWebhookEvent(event: {
         prisma.subscription.update({
           where: { businessId },
           data: {
-            status: "active",
+            status: localSubscriptionStatus,
             stripeCustomerId: stripeCustomerId || undefined,
             stripeSubscriptionId: stripeSubscriptionId || undefined,
+            paymentMethodAttached: cardInfo.attached || Boolean(stripeSubscriptionId),
+            ...(cardInfo.brand ? { paymentMethodBrand: cardInfo.brand } : {}),
+            ...(cardInfo.last4 ? { paymentMethodLast4: cardInfo.last4 } : {}),
             ...(currentPeriodStart ? { currentPeriodStart } : {}),
             ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
           },
         }),
         prisma.business.update({
           where: { id: businessId },
-          data: { status: "active" },
+          data: { status: localBusinessStatus },
         }),
       ])
 
@@ -321,16 +528,26 @@ export async function handleStripeWebhookEvent(event: {
         userName: "Stripe Billing",
         role: "business_owner",
         entity: "Subscription",
-        action: "SUBSCRIPTION_ACTIVATED",
+        action:
+          localSubscriptionStatus === "trial"
+            ? "TRIAL_CARD_ATTACHED"
+            : "SUBSCRIPTION_ACTIVATED",
         newValue: {
           stripeCustomerId,
           stripeSubscriptionId,
+          status: localSubscriptionStatus,
+          cardLast4: cardInfo.last4,
           eventId: event.id,
         },
         source: "stripe_webhook",
       })
 
-      return { handled: true, businessId, action: "activated" }
+      return {
+        handled: true,
+        businessId,
+        status: localSubscriptionStatus,
+        action: localSubscriptionStatus === "trial" ? "card_saved_trialing" : "activated",
+      }
     }
 
     case "customer.subscription.updated": {
@@ -516,7 +733,10 @@ export async function handleStripeWebhookEvent(event: {
       await prisma.$transaction([
         prisma.subscription.update({
           where: { id: subRecord.id },
-          data: { status: "active" },
+          data: {
+            status: "active",
+            paymentMethodAttached: true,
+          },
         }),
         prisma.business.update({
           where: { id: subRecord.businessId },

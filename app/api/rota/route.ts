@@ -117,6 +117,43 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Location not found." }, { status: 404 })
     }
 
+    // Require billing card on file before publishing a rota during the 7-day free trial
+    // (No charge is taken today — Stripe only charges automatically after the trial ends.)
+    if (status === "published" && user.role !== "super_admin") {
+      const sub = await prisma.subscription.findUnique({
+        where: { businessId: user.businessId },
+        select: {
+          status: true,
+          trialEndsAt: true,
+          paymentMethodAttached: true,
+          stripeSubscriptionId: true,
+          unitPricePence: true,
+        },
+      })
+
+      const hasCard = Boolean(sub?.paymentMethodAttached || sub?.stripeSubscriptionId)
+      if (sub && sub.status === "trial" && !hasCard) {
+        const activeEmployees = await prisma.employee.count({
+          where: { businessId: user.businessId, status: "active" },
+        })
+        const unitPricePence = sub.unitPricePence || 400
+        return NextResponse.json(
+          {
+            success: false,
+            code: "PAYMENT_METHOD_REQUIRED",
+            billingUrl: "/billing",
+            trialEndsAt: sub.trialEndsAt?.toISOString() ?? null,
+            activeEmployees,
+            unitPricePence,
+            estimatedMonthlyPence: activeEmployees * unitPricePence,
+            message:
+              "Please add your payment card before publishing your rota. £0.00 is charged today — billing only starts after your 7-day free trial ends.",
+          },
+          { status: 402 }
+        )
+      }
+    }
+
     const updateData: any = { status, businessId: user.businessId }
     if (status === "published") {
       updateData.publishedAt = new Date()

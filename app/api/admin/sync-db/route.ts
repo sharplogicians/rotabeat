@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import crypto from "crypto"
 import { prisma } from "@/lib/prisma"
+import { generateUniqueLocationCode } from "@/lib/location-code-server"
 
 export const dynamic = "force-dynamic"
 
@@ -175,13 +176,16 @@ export async function GET(request: Request) {
         \`billingModel\` varchar(191) NOT NULL DEFAULT 'payg',
         \`status\` enum('trial','active','past_due','suspended','cancelled') NOT NULL DEFAULT 'trial',
         \`unitPricePence\` int NOT NULL DEFAULT 400,
-        \`minBillableEmployees\` int NOT NULL DEFAULT 10,
-        \`minMonthlyPence\` int NOT NULL DEFAULT 4000,
+        \`minBillableEmployees\` int NOT NULL DEFAULT 0,
+        \`minMonthlyPence\` int NOT NULL DEFAULT 0,
         \`trialEndsAt\` datetime(3) DEFAULT NULL,
         \`currentPeriodStart\` datetime(3) DEFAULT NULL,
         \`currentPeriodEnd\` datetime(3) DEFAULT NULL,
         \`stripeCustomerId\` varchar(191) DEFAULT NULL,
         \`stripeSubscriptionId\` varchar(191) DEFAULT NULL,
+        \`paymentMethodAttached\` tinyint(1) NOT NULL DEFAULT 0,
+        \`paymentMethodBrand\` varchar(64) DEFAULT NULL,
+        \`paymentMethodLast4\` varchar(8) DEFAULT NULL,
         \`createdAt\` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         \`updatedAt\` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
         PRIMARY KEY (\`id\`),
@@ -258,6 +262,26 @@ export async function GET(request: Request) {
     await ensureColumn("Business", "deactivatedAt", "datetime(3) DEFAULT NULL", details)
     await ensureColumn("Business", "archivedAt", "datetime(3) DEFAULT NULL", details)
 
+    await ensureColumn("Location", "code", "varchar(16) DEFAULT NULL", details)
+    await ensureColumn("Location", "nextEmployeeSeq", "int NOT NULL DEFAULT 1", details)
+
+    await ensureColumn("Subscription", "paymentMethodAttached", "tinyint(1) NOT NULL DEFAULT 0", details)
+    await ensureColumn("Subscription", "paymentMethodBrand", "varchar(64) DEFAULT NULL", details)
+    await ensureColumn("Subscription", "paymentMethodLast4", "varchar(8) DEFAULT NULL", details)
+
+    // Remove legacy 10-employee / £40 minimum floor on Subscription defaults and existing rows
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE \`Subscription\`
+      MODIFY COLUMN \`minBillableEmployees\` int NOT NULL DEFAULT 0,
+      MODIFY COLUMN \`minMonthlyPence\` int NOT NULL DEFAULT 0;
+    `)
+    const updatedFloors = await prisma.$executeRawUnsafe(
+      `UPDATE \`Subscription\` SET \`minBillableEmployees\` = 0, \`minMonthlyPence\` = 0 WHERE \`minBillableEmployees\` > 0 OR \`minMonthlyPence\` > 0`
+    )
+    if (Number(updatedFloors) > 0) {
+      details.push(`Removed legacy 10-employee/£40 minimum from ${updatedFloors} Subscription row(s).`)
+    }
+
     await ensureColumn("PayrollExport", "businessId", "varchar(191) DEFAULT NULL", details)
     await ensureColumn("PayrollExport", "exportNumber", "varchar(191) DEFAULT NULL", details)
 
@@ -329,6 +353,7 @@ export async function GET(request: Request) {
     )
 
     await ensureIndex("Location", "Location_businessId_name_key", "`businessId`, `name`", true, details)
+    await ensureIndex("Location", "Location_businessId_code_key", "`businessId`, `code`", true, details)
     await ensureIndex(
       "PayrollExport",
       "PayrollExport_businessId_exportNumber_key",
@@ -418,6 +443,22 @@ export async function GET(request: Request) {
       details.push(`Backfilled exportNumber on ${expNumUpdated} PayrollExport row(s).`)
     }
 
+    // Backfill Location.code where NULL with unique per-business prefixes (e.g. BIR, MAN, BLC)
+    const locationsWithoutCode = await prisma.location.findMany({
+      where: { code: null },
+      select: { id: true, businessId: true, name: true, town: true },
+      orderBy: { createdAt: "asc" },
+    })
+    for (const loc of locationsWithoutCode) {
+      const targetBizId = loc.businessId || DEFAULT_BUSINESS_ID
+      const code = await generateUniqueLocationCode(prisma, targetBizId, loc.name, loc.town, undefined, loc.id)
+      await prisma.location.update({
+        where: { id: loc.id },
+        data: { code },
+      })
+      details.push(`Assigned code '${code}' to Location '${loc.name}' (${loc.id}).`)
+    }
+
     // Ensure OrgSettings exists for default business
     const existingSettings = await prisma.orgSettings.findUnique({
       where: { businessId: DEFAULT_BUSINESS_ID },
@@ -455,8 +496,8 @@ export async function GET(request: Request) {
         billingModel: "payg",
         status: "active",
         unitPricePence: 400,
-        minBillableEmployees: 10,
-        minMonthlyPence: 4000,
+        minBillableEmployees: 0,
+        minMonthlyPence: 0,
         currentPeriodStart: now,
       },
     })

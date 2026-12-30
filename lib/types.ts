@@ -9,6 +9,8 @@ export type EmployeeStatus = "active" | "inactive" | "left"
 export interface Site {
   id: string
   name: string
+  code?: string
+  nextEmployeeSeq?: number
   town: string
   address: string
   city?: string

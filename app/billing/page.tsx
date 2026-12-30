@@ -59,6 +59,9 @@ interface BillingSummaryResponse {
     currentPeriodEnd: string | null
     hasStripeCustomer: boolean
     hasStripeSubscription: boolean
+    paymentMethodAttached?: boolean
+    paymentMethodBrand?: string | null
+    paymentMethodLast4?: string | null
   }
   accessState: "active" | "trial" | "trial_expired" | "past_due" | "suspended" | "cancelled"
   trialDaysRemaining: number | null
@@ -158,7 +161,7 @@ export default function BillingPage() {
             })
             const verifyData = await verifyRes.json().catch(() => null)
             if (verifyRes.ok && verifyData?.success) {
-              toast.success("Pay-As-You-Go subscription activated!")
+              toast.success(verifyData.message || "Pay-As-You-Go billing updated!")
             }
           } catch {}
         }
@@ -429,7 +432,7 @@ export default function BillingPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-xs text-muted-foreground">
-                  {summary.counts.activeEmployees} active right now · min {summary.estimate.minBillableEmployees} billed
+                  {summary.counts.activeEmployees} active right now · pay only for active staff
                 </CardContent>
               </Card>
 
@@ -465,28 +468,28 @@ export default function BillingPage() {
                   <div className="rounded-xl border bg-muted/20 divide-y text-sm">
                     <div className="flex items-center justify-between p-3.5">
                       <div>
-                        <p className="font-medium">Base Minimum Floor (up to {summary.estimate.minBillableEmployees} active employees)</p>
+                        <p className="font-medium">Active Employees ({summary.estimate.peakActiveEmployees} peak)</p>
                         <p className="text-xs text-muted-foreground">
-                          Covers your workspace, unlimited branches, kiosk, and payroll exports
+                          {summary.estimate.peakActiveEmployees} active staff × {summary.estimate.formattedUnitPriceGBP}/mo · no minimum required
                         </p>
                       </div>
-                      <span className="font-semibold">{summary.estimate.formattedMinMonthlyGBP}</span>
+                      <span className="font-semibold">{summary.estimate.formattedTotalGBP}</span>
                     </div>
 
                     <div className="flex items-center justify-between p-3.5">
                       <div>
-                        <p className="font-medium">Additional Active Employees Above {summary.estimate.minBillableEmployees}</p>
+                        <p className="font-medium">Branches, Kiosk &amp; Admin Accounts</p>
                         <p className="text-xs text-muted-foreground">
-                          {summary.estimate.extraEmployeesAboveMinimum} extra staff × {summary.estimate.formattedUnitPriceGBP}/mo
+                          Unlimited locations, biometric clock-in, and Owner/Head Office logins
                         </p>
                       </div>
-                      <span className="font-semibold">
-                        £{((summary.estimate.extraEmployeesAboveMinimum * summary.estimate.unitPricePence) / 100).toFixed(2)}
-                      </span>
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">Free</span>
                     </div>
 
                     <div className="flex items-center justify-between p-3.5 bg-indigo-50/50 dark:bg-indigo-950/20">
-                      <span className="font-bold text-foreground">Estimated Monthly Invoice</span>
+                      <span className="font-bold text-foreground">
+                        {summary.accessState === "trial" ? "Estimated Monthly Total After Trial" : "Estimated Monthly Invoice"}
+                      </span>
                       <span className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">
                         {summary.estimate.formattedTotalGBP}
                       </span>
@@ -545,6 +548,23 @@ export default function BillingPage() {
                   </div>
 
                   <div className="space-y-2 pt-2">
+                    {summary.subscription.paymentMethodAttached && (
+                      <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/25 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <CheckCircle2 className="size-3.5 shrink-0" />
+                          Card on file
+                          {summary.subscription.paymentMethodLast4
+                            ? `: ${(summary.subscription.paymentMethodBrand || "Card").toUpperCase()} •••• ${summary.subscription.paymentMethodLast4}`
+                            : ""}
+                        </p>
+                        {summary.accessState === "trial" && summary.subscription.trialEndsAt && (
+                          <p className="text-[11px] opacity-90 mt-0.5">
+                            £0.00 charged today — first charge on {formatDateShort(summary.subscription.trialEndsAt)}.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {!summary.subscription.hasStripeSubscription && (
                       <Button
                         className="w-full bg-indigo-600 hover:bg-indigo-700 text-white"
@@ -552,7 +572,11 @@ export default function BillingPage() {
                         disabled={checkoutLoading || !summary.stripeConfigured}
                       >
                         <CreditCard className="size-4 mr-2" />
-                        {checkoutLoading ? "Launching Stripe…" : "Subscribe with Stripe"}
+                        {checkoutLoading
+                          ? "Launching Stripe…"
+                          : summary.accessState === "trial"
+                            ? "Add Card (Free Until Trial Ends)"
+                            : "Subscribe with Stripe"}
                       </Button>
                     )}
 
@@ -605,7 +629,7 @@ export default function BillingPage() {
                           <th className="py-2.5 pr-4 font-medium">Date</th>
                           <th className="py-2.5 pr-4 font-medium">Active Employees</th>
                           <th className="py-2.5 pr-4 font-medium w-48">Peak Bar</th>
-                          <th className="py-2.5 pr-4 font-medium">Billable Floor (Min {summary.estimate.minBillableEmployees})</th>
+                          <th className="py-2.5 pr-4 font-medium">Billable Employees</th>
                           <th className="py-2.5 font-medium text-right">Active Locations</th>
                         </tr>
                       </thead>

@@ -148,7 +148,14 @@ export default function SitesPage() {
                           <Building2 className="size-5" />
                         </div>
                         <div className="flex flex-col">
-                          <h2 className="font-heading text-base font-semibold">{site.name}</h2>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="font-heading text-base font-semibold">{site.name}</h2>
+                            {site.code && (
+                              <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0 tracking-wider">
+                                {site.code}
+                              </Badge>
+                            )}
+                          </div>
                           <span className="text-xs text-muted-foreground">{site.town}</span>
                         </div>
                       </div>

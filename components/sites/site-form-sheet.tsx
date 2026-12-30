@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useAppStore, useCurrentUser } from "@/lib/store"
+import { isValidLocationCode, normalizeLocationCode, suggestLocationCode } from "@/lib/location-code"
 import type { Site, User } from "@/lib/types"
 import { Trash2 } from "lucide-react"
 import {
@@ -51,6 +52,8 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
   const isEdit = Boolean(site)
 
   const [name, setName] = React.useState(site?.name ?? "")
+  const [code, setCode] = React.useState(site?.code ?? "")
+  const [codeManuallyEdited, setCodeManuallyEdited] = React.useState(Boolean(site?.code))
   const [town, setTown] = React.useState(site?.town ?? "")
   const [address, setAddress] = React.useState(site?.address ?? "")
   const [city, setCity] = React.useState(site?.city ?? "")
@@ -66,6 +69,8 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
   React.useEffect(() => {
     if (open) {
       setName(site?.name ?? "")
+      setCode(site?.code ?? "")
+      setCodeManuallyEdited(Boolean(site?.code))
       setTown(site?.town ?? "")
       setAddress(site?.address ?? "")
       setCity(site?.city ?? "")
@@ -75,6 +80,13 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
       setErrors({})
     }
   }, [open, site])
+
+  // Auto-suggest uppercase ID prefix from location name until user edits it manually
+  React.useEffect(() => {
+    if (open && !isEdit && !codeManuallyEdited) {
+      setCode(name.trim() ? suggestLocationCode(name, town) : "")
+    }
+  }, [name, town, open, isEdit, codeManuallyEdited])
 
   function validate(): boolean {
     const next: Record<string, string> = {}
@@ -91,6 +103,20 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
 
     if (!town.trim()) next.town = "Town/City is required."
     if (!address.trim()) next.address = "Address is required."
+
+    const cleanCode = normalizeLocationCode(code)
+    if (!cleanCode) {
+      next.code = "Location code is required (e.g. BIR, MAN, BLC)."
+    } else if (!isValidLocationCode(cleanCode)) {
+      next.code = "Code must be 2–6 letters or numbers."
+    } else {
+      const isCodeDuplicate = state.sites.some(
+        (s) => (!site || s.id !== site.id) && s.code && normalizeLocationCode(s.code) === cleanCode
+      )
+      if (isCodeDuplicate) {
+        next.code = `Code "${cleanCode}" is already used by another location.`
+      }
+    }
 
     if (phone.trim()) {
       if (!/^\d+$/.test(phone.trim()) || phone.trim().length > 13) {
@@ -119,6 +145,7 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
       const payload = {
         id: site?.id,
         name: name.trim(),
+        code: normalizeLocationCode(code),
         town: town.trim(),
         address: address.trim(),
         city: city.trim() || town.trim(),
@@ -147,6 +174,8 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
       const updatedSite: Site = {
         id: data.location?.id ?? site?.id ?? `site-${Math.random().toString(36).slice(2, 8)}`,
         name: name.trim(),
+        code: data.location?.code ?? normalizeLocationCode(code),
+        nextEmployeeSeq: data.location?.nextEmployeeSeq ?? site?.nextEmployeeSeq ?? 1,
         town: town.trim(),
         address: address.trim(),
         city: city.trim() || town.trim(),
@@ -227,6 +256,31 @@ export function SiteFormSheet({ open, onOpenChange, site, onSuccess }: SiteFormS
                 aria-invalid={Boolean(errors.name)}
               />
               {errors.name && <FieldDescription>{errors.name}</FieldDescription>}
+            </Field>
+
+            <Field data-invalid={Boolean(errors.code)}>
+              <FieldLabel htmlFor="site-code">Employee ID prefix (code) *</FieldLabel>
+              <Input
+                id="site-code"
+                placeholder="e.g. BLC, BIR, MAN"
+                maxLength={6}
+                value={code}
+                onChange={(e) => {
+                  setCodeManuallyEdited(true)
+                  setCode(normalizeLocationCode(e.target.value))
+                }}
+                aria-invalid={Boolean(errors.code)}
+                className="uppercase font-mono tracking-wider"
+              />
+              <FieldDescription className={errors.code ? "text-destructive text-xs" : "text-xs"}>
+                {errors.code
+                  ? errors.code
+                  : code
+                    ? isEdit
+                      ? `Next employee ID at this location: ${code}-${String(site?.nextEmployeeSeq ?? 1).padStart(3, "0")} (existing IDs are kept).`
+                      : `New employees at this location will start at ${code}-001, ${code}-002…`
+                    : "2–6 letters or numbers used as the prefix for employee IDs at this location."}
+              </FieldDescription>
             </Field>
 
             <Field data-invalid={Boolean(errors.address)}>

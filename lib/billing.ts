@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/prisma"
 
 export const PAYG_UNIT_PRICE_PENCE = 400 // £4.00 per active employee / month
-export const PAYG_MIN_BILLABLE_EMPLOYEES = 10
-export const PAYG_MIN_MONTHLY_PENCE = 4000 // £40.00 minimum monthly floor
+export const PAYG_MIN_BILLABLE_EMPLOYEES = 0 // No minimum employee floor
+export const PAYG_MIN_MONTHLY_PENCE = 0 // No minimum monthly charge
 
 export interface PaygEstimate {
   peakActiveEmployees: number
@@ -24,7 +24,7 @@ export function formatGBPFromPence(pence: number): string {
 /**
  * Pure Pay-As-You-Go pricing calculator:
  * - £4.00 per active employee per month
- * - Minimum 10 billable employees (£40.00/month floor)
+ * - No minimum employee floor (pay only for active employees: 1 = £4, 3 = £12, 5 = £20, 10 = £40)
  * - Billed on peak active employees during the billing period
  */
 export function calculatePaygEstimate(params: {
@@ -276,6 +276,11 @@ export async function getBusinessBillingSummary(businessId: string) {
       currentPeriodEnd: subscription.currentPeriodEnd?.toISOString() ?? null,
       hasStripeCustomer: Boolean(subscription.stripeCustomerId),
       hasStripeSubscription: Boolean(subscription.stripeSubscriptionId),
+      paymentMethodAttached: Boolean(
+        subscription.paymentMethodAttached || subscription.stripeSubscriptionId
+      ),
+      paymentMethodBrand: subscription.paymentMethodBrand ?? null,
+      paymentMethodLast4: subscription.paymentMethodLast4 ?? null,
     },
     accessState,
     trialDaysRemaining,

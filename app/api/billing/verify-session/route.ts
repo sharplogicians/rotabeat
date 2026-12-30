@@ -57,14 +57,17 @@ export async function POST(request: Request) {
       )
     }
 
-    if (
-      session.status !== "complete" ||
-      (session.payment_status !== "paid" && session.payment_status !== "no_payment_required")
-    ) {
+    const isCompletedSubscription =
+      session.mode === "subscription" &&
+      session.status === "complete" &&
+      (session.payment_status === "paid" || session.payment_status === "no_payment_required")
+    const isCompletedSetup = session.mode === "setup" && session.status === "complete"
+
+    if (!isCompletedSubscription && !isCompletedSetup) {
       return NextResponse.json(
         {
           success: false,
-          message: "Checkout session is not yet completed or paid.",
+          message: "Checkout session is not yet completed.",
           sessionStatus: session.status,
           paymentStatus: session.payment_status,
         },
@@ -80,7 +83,10 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: "Subscription verified and activated!",
+      message:
+        (result as any)?.status === "trial"
+          ? "Card saved! £0.00 charged today — billing starts automatically when your 7-day free trial ends."
+          : "Subscription verified and activated!",
       ...result,
     })
   } catch (error: any) {

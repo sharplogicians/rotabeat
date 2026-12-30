@@ -7,7 +7,7 @@ import { logger } from "@/lib/logger"
 /**
  * POST /api/billing/checkout
  * Starts a Stripe Checkout Session for RotaBeat's Pay-As-You-Go plan
- * (£4.00/active employee/month, £40.00/month minimum covering up to 10 employees).
+ * (£4.00/active employee/month, no minimum employee count; £0 charged during active trial).
  */
 export async function POST(request: Request) {
   try {
@@ -54,11 +54,14 @@ export async function POST(request: Request) {
       )
     }
 
+    const body = await request.json().catch(() => ({}))
+    const returnTo = typeof body?.returnTo === "string" ? body.returnTo : undefined
     const origin = request.headers.get("origin") || undefined
     const checkout = await createPaygCheckoutSession({
       businessId: user.businessId,
       ownerEmail: ownerUser.email,
       origin,
+      returnTo,
     })
 
     return NextResponse.json({
@@ -66,6 +69,8 @@ export async function POST(request: Request) {
       sessionId: checkout.sessionId,
       url: checkout.url,
       quantity: checkout.quantity,
+      mode: checkout.mode,
+      trialEndsAt: checkout.trialEndsAt,
     })
   } catch (error: any) {
     logger.error("POST /api/billing/checkout", error)

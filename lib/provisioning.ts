@@ -1,11 +1,12 @@
 import crypto from "crypto"
 import { prisma } from "@/lib/prisma"
 import { hashPassword } from "@/lib/auth"
+import { suggestLocationCode } from "@/lib/location-code"
 
 export const DEFAULT_TRIAL_DAYS = 7
 export const DEFAULT_UNIT_PRICE_PENCE = 400 // £4.00 per active employee/month
-export const DEFAULT_MIN_BILLABLE_EMPLOYEES = 10
-export const DEFAULT_MIN_MONTHLY_PENCE = 4000 // £40.00 minimum monthly floor
+export const DEFAULT_MIN_BILLABLE_EMPLOYEES = 0 // No minimum employee floor
+export const DEFAULT_MIN_MONTHLY_PENCE = 0 // No minimum monthly charge
 export const CURRENT_POLICY_VERSION = "2026-12"
 
 export interface ProvisionLocationInput {
@@ -238,11 +239,14 @@ export async function provisionNewBusiness(
     // 4b. Optional first location created atomically with the business
     let createdLocation: { id: string; name: string; town: string; address: string } | null = null
     if (input.firstLocation?.name && input.firstLocation?.address && input.firstLocation?.town) {
+      const locCode = suggestLocationCode(input.firstLocation.name, input.firstLocation.town)
       const loc = await tx.location.create({
         data: {
           businessId: business.id,
           businessOwnerId: owner.id,
           name: input.firstLocation.name.trim(),
+          code: locCode,
+          nextEmployeeSeq: 1,
           town: input.firstLocation.town.trim(),
           address: input.firstLocation.address.trim(),
           city: input.firstLocation.town.trim(),
@@ -253,7 +257,7 @@ export async function provisionNewBusiness(
           weekStart: "monday",
           status: "active",
         },
-        select: { id: true, name: true, town: true, address: true },
+        select: { id: true, name: true, code: true, town: true, address: true },
       })
       createdLocation = loc
     }

@@ -5,24 +5,10 @@ import { getApiUser, enforceSiteAccess, enforceBusinessActive } from "@/lib/auth
 import { enforceActiveSubscription } from "@/lib/subscription-guard"
 import { logAuditEvent } from "@/lib/audit"
 import { sendEmailNotification } from "@/lib/email-service"
+import { formatEmployeeNumber } from "@/lib/location-code"
+import { generateUniqueLocationCode } from "@/lib/location-code-server"
 import fs from "fs"
 import path from "path"
-
-// Helper to generate next employee number scoped to a business
-async function generateEmployeeNumber(businessId?: string | null): Promise<string> {
-  const allEmployees = await prisma.employee.findMany({
-    where: businessId ? { businessId } : undefined,
-    select: { employeeNumber: true },
-  })
-  let max = 1000
-  for (const emp of allEmployees) {
-    const num = parseInt(emp.employeeNumber.replace(/\D/g, ""), 10)
-    if (!isNaN(num) && num > max) {
-      max = num
-    }
-  }
-  return `EMP-${max + 1}`
-}
 
 // GET /api/employees — List tenant-scoped employees (optionally filtered by siteId)
 export async function GET(request: Request) {
@@ -195,10 +181,12 @@ export async function POST(request: Request) {
       )
     }
 
-    // Verify site exists
-    const site = await prisma.location.findUnique({ where: { id: primarySiteId } })
+    // Verify site exists AND belongs to this business
+    const site = await prisma.location.findFirst({
+      where: { id: primarySiteId, businessId: user.businessId },
+    })
     if (!site) {
-      return NextResponse.json({ success: false, message: "Selected location was not found in database." }, { status: 400 })
+      return NextResponse.json({ success: false, message: "Selected location was not found in your business." }, { status: 400 })
     }
 
     // Check if Site Manager already exists at this location
@@ -289,21 +277,6 @@ export async function POST(request: Request) {
       })
     }
 
-    let employeeNumber = inputEmpNumber?.trim()
-    if (!employeeNumber) {
-      employeeNumber = await generateEmployeeNumber(user.businessId)
-    } else {
-      const existingEmpNumber = await prisma.employee.findFirst({
-        where: {
-          employeeNumber,
-          businessId: user.businessId,
-        },
-      })
-      if (existingEmpNumber) {
-        employeeNumber = await generateEmployeeNumber(user.businessId)
-      }
-    }
-
     if (!isSiteManager && pin && pin.trim()) {
       if (pin.trim().length !== 4 || !/^\d{4}$/.test(pin.trim())) {
         return NextResponse.json(
@@ -315,53 +288,100 @@ export async function POST(request: Request) {
 
     const rawPin = pin && pin.trim() ? pin.trim() : null
     const hashedPin = rawPin ? await hashPin(rawPin) : null
+    const explicitEmpNumber = inputEmpNumber?.trim() || null
+    const businessId = user.businessId
 
-    const employee = await prisma.employee.create({
-      data: {
-        businessId: user.businessId,
-        employeeNumber,
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        email: cleanEmail,
-        phone: (phone || "").trim(),
-        jobTitle: jobTitle.trim(),
-        profileImage: profileImage || null,
-        primarySiteId,
-        managerId: createdUserId || managerId || null,
-        payType: payType === "salaried" ? "salaried" : "hourly",
-        hourlyRate: payType === "hourly" ? Number(hourlyRate) || 0 : null,
-        salaryAnnual: payType === "salaried" ? Number(salaryAnnual) || 0 : null,
-        startDate,
-        status: status || "active",
-        pinSet: Boolean(rawPin),
-        pin: rawPin,
-        pinHash: hashedPin,
-      },
-      select: {
-        id: true,
-        employeeNumber: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        phone: true,
-        jobTitle: true,
-        profileImage: true,
-        primarySiteId: true,
-        managerId: true,
-        payType: true,
-        hourlyRate: true,
-        salaryAnnual: true,
-        startDate: true,
-        status: true,
-        leavingDate: true,
-        leavingReason: true,
-        pinSet: true,
-        pin: true,
-        createdAt: true,
-        primarySite: {
-          select: { id: true, name: true, town: true },
+    const employee = await prisma.$transaction(async (tx) => {
+      // Ensure this location has a unique prefix code (handles legacy locations created before prefixes existed)
+      let locCode = site.code
+      if (!locCode) {
+        locCode = await generateUniqueLocationCode(tx, businessId, site.name, site.town, undefined, site.id)
+        await tx.location.update({
+          where: { id: site.id },
+          data: { code: locCode },
+        })
+      }
+
+      let employeeNumber = explicitEmpNumber
+      if (employeeNumber) {
+        const taken = await tx.employee.findFirst({
+          where: { businessId, employeeNumber },
+          select: { id: true },
+        })
+        if (taken) employeeNumber = null
+      }
+
+      // Atomically allocate the next per-location sequence number (starts at 1 for each location -> CODE-001)
+      if (!employeeNumber) {
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const bumped = await tx.location.update({
+            where: { id: site.id },
+            data: { nextEmployeeSeq: { increment: 1 } },
+            select: { nextEmployeeSeq: true },
+          })
+          const assignedSeq = Math.max(1, bumped.nextEmployeeSeq - 1)
+          const candidate = formatEmployeeNumber(locCode, assignedSeq)
+          const exists = await tx.employee.findFirst({
+            where: { businessId, employeeNumber: candidate },
+            select: { id: true },
+          })
+          if (!exists) {
+            employeeNumber = candidate
+            break
+          }
+        }
+        if (!employeeNumber) {
+          employeeNumber = formatEmployeeNumber(locCode, Date.now() % 100000)
+        }
+      }
+
+      return tx.employee.create({
+        data: {
+          businessId,
+          employeeNumber,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: cleanEmail,
+          phone: (phone || "").trim(),
+          jobTitle: jobTitle.trim(),
+          profileImage: profileImage || null,
+          primarySiteId,
+          managerId: createdUserId || managerId || null,
+          payType: payType === "salaried" ? "salaried" : "hourly",
+          hourlyRate: payType === "hourly" ? Number(hourlyRate) || 0 : null,
+          salaryAnnual: payType === "salaried" ? Number(salaryAnnual) || 0 : null,
+          startDate,
+          status: status || "active",
+          pinSet: Boolean(rawPin),
+          pin: rawPin,
+          pinHash: hashedPin,
         },
-      },
+        select: {
+          id: true,
+          employeeNumber: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          phone: true,
+          jobTitle: true,
+          profileImage: true,
+          primarySiteId: true,
+          managerId: true,
+          payType: true,
+          hourlyRate: true,
+          salaryAnnual: true,
+          startDate: true,
+          status: true,
+          leavingDate: true,
+          leavingReason: true,
+          pinSet: true,
+          pin: true,
+          createdAt: true,
+          primarySite: {
+            select: { id: true, name: true, town: true, code: true },
+          },
+        },
+      })
     })
 
     // Persist face embedding if provided

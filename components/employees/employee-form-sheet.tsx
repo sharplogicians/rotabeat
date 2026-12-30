@@ -37,14 +37,6 @@ interface EmployeeFormSheetProps {
   employee?: Employee
 }
 
-function nextEmployeeNumber(existing: Employee[]): string {
-  const max = existing.reduce((m, e) => {
-    const n = Number(e.employeeNumber.replace("EMP-", ""))
-    return Number.isFinite(n) ? Math.max(m, n) : m
-  }, 1000)
-  return `EMP-${max + 1}`
-}
-
 const PRESET_JOB_TITLES = [
   "Site Manager",
   "Barista",

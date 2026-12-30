@@ -1002,8 +1002,8 @@ export default function SignupPage() {
               </span>
             </div>
             <p className="text-xs text-indigo-100/85 mt-2 leading-relaxed">
-              £40/month minimum covers up to 10 active employees. Owner &amp; Head Office accounts are free; inactive or
-              left staff are never billed.
+              No minimum employee count — add 1, 3, 5, or 100+ staff and pay only £4/month per active employee after your
+              7-day free trial. Owner &amp; Head Office accounts are free.
             </p>
           </div>
         </div>

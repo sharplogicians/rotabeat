@@ -257,6 +257,8 @@ export default function LoginPage() {
                 const formattedSites = locData.locations.map((loc: any) => ({
                   id: loc.id,
                   name: loc.name,
+                  code: loc.code || "",
+                  nextEmployeeSeq: typeof loc.nextEmployeeSeq === "number" ? loc.nextEmployeeSeq : 1,
                   town: loc.town,
                   address: loc.address || "",
                   city: loc.city || loc.town || "",
