@@ -18,6 +18,8 @@ const PUBLIC_ROUTES = [
   "/api/auth/verify-email",
   "/api/auth/resend-verification",
   "/api/auth/reset-password",
+  "/api/device/pair",
+  "/api/device/unpair",
   "/api/billing/webhook",
   "/api/billing/usage/snapshot",
   "/api/admin/sync-db",

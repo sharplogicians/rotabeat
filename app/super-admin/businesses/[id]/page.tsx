@@ -20,6 +20,12 @@ import {
   AlertTriangle,
   CheckCircle2,
   ScrollText,
+  Smartphone,
+  ShieldCheck,
+  CalendarRange,
+  FileSpreadsheet,
+  Clock,
+  UserCog,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -51,6 +57,9 @@ interface BusinessDetailsData {
     status: string
     deactivatedAt: string | null
     archivedAt: string | null
+    termsAcceptedAt: string | null
+    dpaAcceptedAt: string | null
+    policyVersion: string | null
     createdAt: string
     owner: {
       id: string
@@ -64,6 +73,24 @@ interface BusinessDetailsData {
     activeEmployees: number
     totalUsers: number
     onboardingPercent: number
+    onboardingChecklist: {
+      locationAdded: boolean
+      settingsConfigured: boolean
+      managerAdded: boolean
+      employeesAdded: boolean
+      firstRotaPublished: boolean
+      kioskActivated: boolean
+      firstCycleCompleted: boolean
+      completedAt: string | null
+    } | null
+    operations: {
+      totalShifts: number
+      publishedRotas: number
+      attendanceRecords: number
+      payrollExports: number
+      activeDevices: number
+      lastActivityAt: string | null
+    }
     subscription: {
       planCode: string
       billingModel: string
@@ -72,6 +99,9 @@ interface BusinessDetailsData {
       currentPeriodEnd: string | null
       hasStripeCustomer: boolean
       hasStripeSubscription: boolean
+      paymentMethodAttached: boolean
+      paymentMethodBrand: string | null
+      paymentMethodLast4: string | null
       estimateGBP: string
       billableEmployees: number
     } | null
@@ -79,6 +109,7 @@ interface BusinessDetailsData {
   locations: Array<{
     id: string
     name: string
+    code: string | null
     town: string
     address: string
     city: string | null
@@ -88,6 +119,19 @@ interface BusinessDetailsData {
     createdAt: string
     totalEmployees: number
     activeEmployees: number
+    totalShifts: number
+    activeDevices: number
+    manager: { id: string; name: string; email: string; status: string } | null
+  }>
+  users: Array<{
+    id: string
+    name: string
+    email: string
+    role: string
+    verified: boolean
+    status: string
+    assignedLocationName: string | null
+    createdAt: string
   }>
   recentAuditLogs: Array<{
     id: string
@@ -279,9 +323,32 @@ export default function SuperAdminBusinessDetailsPage() {
                   <SubscriptionStatusBadge status={biz.subscription?.status ?? "trial"} />
                 </div>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground flex items-center gap-1.5">
-                <CreditCard className="size-3.5 text-emerald-600" />
-                Est. {biz.subscription?.estimateGBP ?? "£40.00"}/mo ({biz.subscription?.billableEmployees ?? 10} billable seats)
+              <CardContent className="text-xs text-muted-foreground space-y-1">
+                <p className="flex items-center gap-1.5">
+                  <CreditCard className="size-3.5 text-emerald-600 shrink-0" />
+                  Est. {biz.subscription?.estimateGBP ?? "£0.00"}/mo ({biz.subscription?.billableEmployees ?? 0} billable seats)
+                </p>
+                <p className="text-[11px]">
+                  {biz.subscription?.paymentMethodAttached ? (
+                    <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                      Card on file
+                      {biz.subscription.paymentMethodLast4
+                        ? `: ${(biz.subscription.paymentMethodBrand || "Card").toUpperCase()} •••• ${biz.subscription.paymentMethodLast4}`
+                        : ""}
+                    </span>
+                  ) : (
+                    <span>No card attached yet</span>
+                  )}
+                  {biz.subscription?.status === "trial" && biz.subscription?.trialEndsAt && (
+                    <span>
+                      {" · Trial ends "}
+                      {new Date(biz.subscription.trialEndsAt).toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                      })}
+                    </span>
+                  )}
+                </p>
               </CardContent>
             </Card>
 
@@ -316,12 +383,118 @@ export default function SuperAdminBusinessDetailsPage() {
             </Card>
           </div>
 
+          {/* Operational Activity & Compliance Strip */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <Card className="lg:col-span-2">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                  <CalendarRange className="size-4 text-indigo-500" />
+                  Platform Usage &amp; Activity
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-lg font-bold font-heading">{biz.operations.publishedRotas}</p>
+                    <p className="text-[11px] text-muted-foreground">Published Rotas</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-lg font-bold font-heading">{biz.operations.totalShifts}</p>
+                    <p className="text-[11px] text-muted-foreground">Shifts</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-lg font-bold font-heading">{biz.operations.attendanceRecords}</p>
+                    <p className="text-[11px] text-muted-foreground">Attendance</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-lg font-bold font-heading">{biz.operations.payrollExports}</p>
+                    <p className="text-[11px] text-muted-foreground">Payroll CSVs</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-lg font-bold font-heading text-indigo-600 dark:text-indigo-400">
+                      {biz.operations.activeDevices}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">Paired Devices</p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-3 flex items-center gap-1.5">
+                  <Clock className="size-3.5" />
+                  Last recorded activity:{" "}
+                  <span className="font-medium text-foreground">
+                    {biz.operations.lastActivityAt
+                      ? new Date(biz.operations.lastActivityAt).toLocaleString("en-GB", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "No activity yet"}
+                  </span>
+                  {" · "}Time Zone: <span className="font-medium text-foreground">{biz.timeZone}</span>
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                  <ShieldCheck className="size-4 text-emerald-600" />
+                  Legal &amp; Onboarding
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Terms of Service</span>
+                  <span className="font-medium">
+                    {biz.termsAcceptedAt
+                      ? new Date(biz.termsAcceptedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
+                      : "Not recorded"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">UK GDPR DPA</span>
+                  <span className="font-medium">
+                    {biz.dpaAcceptedAt
+                      ? new Date(biz.dpaAcceptedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
+                      : "Not recorded"}
+                  </span>
+                </div>
+                {biz.onboardingChecklist && (
+                  <div className="pt-2 border-t flex flex-wrap gap-1.5">
+                    {[
+                      { label: "Location", ok: biz.onboardingChecklist.locationAdded },
+                      { label: "Settings", ok: biz.onboardingChecklist.settingsConfigured },
+                      { label: "Staff", ok: biz.onboardingChecklist.employeesAdded },
+                      { label: "Rota", ok: biz.onboardingChecklist.firstRotaPublished },
+                      { label: "Clock-In", ok: biz.onboardingChecklist.kioskActivated },
+                      { label: "Payroll", ok: biz.onboardingChecklist.firstCycleCompleted },
+                    ].map((item) => (
+                      <Badge
+                        key={item.label}
+                        variant="outline"
+                        className={
+                          item.ok
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] px-1.5 py-0"
+                            : "text-muted-foreground text-[10px] px-1.5 py-0 opacity-60"
+                        }
+                      >
+                        {item.ok ? "✓ " : ""}
+                        {item.label}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
           {/* Location Management Table */}
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Locations for {biz.name}</CardTitle>
               <CardDescription className="text-xs">
-                Only locations belonging to this business ({biz.slug}) are shown. Employee counts are calculated separately per location from live database records.
+                Only locations belonging to this business ({biz.slug}) are shown. Employee counts and paired devices are calculated separately per location from live database records.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
@@ -331,8 +504,9 @@ export default function SuperAdminBusinessDetailsPage() {
                     <tr className="border-y bg-slate-50/80 dark:bg-slate-900/60 text-left text-xs font-semibold text-muted-foreground">
                       <th className="py-3 px-4">Location Name</th>
                       <th className="py-3 px-3">Address</th>
-                      <th className="py-3 px-3 text-center">Total Employees</th>
-                      <th className="py-3 px-3 text-center">Active Employees</th>
+                      <th className="py-3 px-3">Site Manager</th>
+                      <th className="py-3 px-3 text-center">Employees</th>
+                      <th className="py-3 px-3 text-center">Devices</th>
                       <th className="py-3 px-3">Status</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
@@ -340,7 +514,7 @@ export default function SuperAdminBusinessDetailsPage() {
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {data.locations.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center text-xs text-muted-foreground">
+                        <td colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
                           <MapPin className="size-7 mx-auto mb-2 opacity-30" />
                           This business has not added any locations yet.
                         </td>
@@ -348,13 +522,40 @@ export default function SuperAdminBusinessDetailsPage() {
                     ) : (
                       data.locations.map((loc) => (
                         <tr key={loc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
-                          <td className="py-3 px-4 font-semibold text-foreground">{loc.name}</td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-foreground">{loc.name}</span>
+                              {loc.code && (
+                                <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">
+                                  {loc.code}
+                                </Badge>
+                              )}
+                            </div>
+                          </td>
                           <td className="py-3 px-3 text-xs text-muted-foreground">
                             {[loc.address, loc.town, loc.postalCode].filter(Boolean).join(", ") || "—"}
                           </td>
-                          <td className="py-3 px-3 text-center font-medium">{loc.totalEmployees}</td>
-                          <td className="py-3 px-3 text-center font-semibold text-emerald-700 dark:text-emerald-400">
-                            {loc.activeEmployees}
+                          <td className="py-3 px-3 text-xs">
+                            {loc.manager ? (
+                              <div>
+                                <p className="font-medium text-foreground">{loc.manager.name}</p>
+                                <p className="text-[11px] text-muted-foreground">{loc.manager.email}</p>
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">Unassigned</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-center text-xs">
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              {loc.activeEmployees}
+                            </span>
+                            <span className="text-muted-foreground"> / {loc.totalEmployees}</span>
+                          </td>
+                          <td className="py-3 px-3 text-center text-xs">
+                            <span className="inline-flex items-center gap-1 font-medium">
+                              <Smartphone className="size-3 text-indigo-500" />
+                              {loc.activeDevices}
+                            </span>
                           </td>
                           <td className="py-3 px-3">
                             <Badge
@@ -372,9 +573,70 @@ export default function SuperAdminBusinessDetailsPage() {
                             <Link href={`/super-admin/businesses/${biz.id}/locations/${loc.id}`}>
                               <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs gap-1">
                                 <Eye className="size-3.5" />
-                                View Employees
+                                View Details
                               </Button>
                             </Link>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Business Users (Owners & Site Managers) */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2">
+                <UserCog className="size-4 text-indigo-500" />
+                Owners &amp; Manager Accounts ({data.users.length})
+              </CardTitle>
+              <CardDescription className="text-xs">
+                All portal login accounts associated with {biz.name}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-y bg-slate-50/80 dark:bg-slate-900/60 text-left font-semibold text-muted-foreground">
+                      <th className="py-2.5 px-4">Name</th>
+                      <th className="py-2.5 px-3">Email</th>
+                      <th className="py-2.5 px-3">Role</th>
+                      <th className="py-2.5 px-3">Assigned Location</th>
+                      <th className="py-2.5 px-3">Email Verified</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {data.users.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                          No user accounts found.
+                        </td>
+                      </tr>
+                    ) : (
+                      data.users.map((u) => (
+                        <tr key={u.id}>
+                          <td className="py-2.5 px-4 font-medium text-foreground">{u.name}</td>
+                          <td className="py-2.5 px-3 text-muted-foreground">{u.email}</td>
+                          <td className="py-2.5 px-3 capitalize">{u.role.replace("_", " ")}</td>
+                          <td className="py-2.5 px-3 text-muted-foreground">
+                            {u.assignedLocationName ?? (u.role === "business_owner" || u.role === "head_office" ? "All locations" : "—")}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {u.verified ? (
+                              <span className="text-emerald-600 font-medium">Verified</span>
+                            ) : (
+                              <span className="text-amber-600 font-medium">Pending</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <Badge variant="outline" className="text-[10px] capitalize">
+                              {u.status}
+                            </Badge>
                           </td>
                         </tr>
                       ))

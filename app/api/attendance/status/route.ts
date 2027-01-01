@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { deriveCurrentAttendanceStatus, getAttendanceStateLabel } from "@/lib/attendance"
+import { getApiUser } from "@/lib/auth-guard"
+import { verifyActiveDeviceFromRequest, DEVICE_TOKEN_HEADER } from "@/lib/device-auth"
 
 
 export async function GET(request: Request) {
@@ -15,12 +17,36 @@ export async function GET(request: Request) {
       )
     }
 
+    // Require either a valid web session OR a verified paired device token (strict Approach 1 lock for mobile app)
+    const webUser = getApiUser(request)
+    const hasDeviceTokenHeader = Boolean(
+      request.headers.get(DEVICE_TOKEN_HEADER) || searchParams.get("deviceToken")
+    )
+    let pairedDevice: { businessId: string; locationId: string; locationName: string } | null = null
+
+    if (!webUser || hasDeviceTokenHeader) {
+      const deviceCheck = await verifyActiveDeviceFromRequest(request, searchParams.get("deviceToken"))
+      if (!deviceCheck.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: { code: deviceCheck.code, message: deviceCheck.message },
+            message: deviceCheck.message,
+          },
+          { status: deviceCheck.status }
+        )
+      }
+      pairedDevice = deviceCheck.device
+    }
+
+    const scopedBusinessId = pairedDevice?.businessId || webUser?.businessId || undefined
     const cleanInput = employeeId.trim().toLowerCase()
     const rawInput = employeeId.trim()
 
-    // 1. Search Employee by id, email, or employeeNumber
+    // 1. Search Employee by id, email, or employeeNumber (strictly scoped to business)
     let employee = await prisma.employee.findFirst({
       where: {
+        ...(scopedBusinessId ? { businessId: scopedBusinessId } : {}),
         OR: [
           { id: rawInput },
           { email: cleanInput },
@@ -31,16 +57,18 @@ export async function GET(request: Request) {
       include: { primarySite: true },
     })
 
-    // 2. If not found, check if input belongs to a User record
-    if (!employee) {
+    // 2. If not found (web session only), check if input belongs to a User record
+    if (!employee && !pairedDevice) {
       const user = await prisma.user.findFirst({
         where: {
+          ...(scopedBusinessId ? { businessId: scopedBusinessId } : {}),
           OR: [{ id: rawInput }, { email: cleanInput }],
         },
       })
       if (user) {
         employee = await prisma.employee.findFirst({
           where: {
+            ...(scopedBusinessId ? { businessId: scopedBusinessId } : {}),
             OR: [
               { email: user.email },
               { managerId: user.id },
@@ -55,6 +83,18 @@ export async function GET(request: Request) {
       return NextResponse.json(
         { success: false, message: "No active employee record found." },
         { status: 404 }
+      )
+    }
+
+    if (pairedDevice && employee.primarySiteId !== pairedDevice.locationId) {
+      const msg = `This employee is assigned to ${employee.primarySite?.name || "another location"} and cannot use the ${pairedDevice.locationName} device.`
+      return NextResponse.json(
+        {
+          success: false,
+          error: { code: "WRONG_LOCATION", message: msg },
+          message: msg,
+        },
+        { status: 403 }
       )
     }
 

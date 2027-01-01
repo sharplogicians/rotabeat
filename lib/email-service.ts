@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 
 function parseSender(rawFrom?: string): { name: string; email: string } {
   // Strip any accidental outer single/double quotes added by hosting env UIs
-  let value = (rawFrom || '"RotaBeat" <no-reply@rotabeat.com>').trim()
+  let value = (rawFrom || '"RotaBeat" <noreply@rotabeat.com>').trim()
   if (
     (value.startsWith('"') && value.endsWith('"') && value.includes("<") && value.endsWith('>"')) ||
     (value.startsWith("'") && value.endsWith("'"))
@@ -21,7 +21,7 @@ function parseSender(rawFrom?: string): { name: string; email: string } {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
     return { name: "RotaBeat", email: value }
   }
-  return { name: "RotaBeat", email: "no-reply@rotabeat.com" }
+  return { name: "RotaBeat", email: "noreply@rotabeat.com" }
 }
 
 /**
@@ -116,7 +116,7 @@ export async function sendWeeklyApprovalEmailReminder(params: EmailReminderParam
     const smtpHost = process.env.SMTP_HOST
     const smtpUser = process.env.SMTP_USER
     const smtpPass = process.env.SMTP_PASS
-    const fromEmail = process.env.EMAIL_FROM || "no-reply@rotabeat.com"
+    const fromEmail = process.env.EMAIL_FROM || "noreply@rotabeat.com"
 
     const subject = `Weekly Timesheet Approval Due — ${siteName}`
     const htmlBody = `
@@ -263,7 +263,7 @@ export async function sendEmailNotification(params: {
             },
           })
           await transporter.sendMail({
-            from: process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat Support" <no-reply@rotabeat.com>',
+            from: process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat Support" <noreply@rotabeat.com>',
             to: params.to,
             subject: params.subject,
             html: params.html,
@@ -349,13 +349,12 @@ export async function sendPayrollAdjustmentApprovedEmail(params: {
             <td style="padding: 10px 0 4px; text-align: right; font-weight: 700; color: #b91c1c; font-size: 15px;">-£${deductionAmount.toFixed(2)}</td>
           </tr>
         </table>
-        ${
-          notes
-            ? `<div style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cbd5e1; font-size: 12px; color: #64748b;">
+        ${notes
+      ? `<div style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cbd5e1; font-size: 12px; color: #64748b;">
                 <strong>Manager Note:</strong> ${notes}
               </div>`
-            : ""
-        }
+      : ""
+    }
       </div>
 
       <p style="color: #64748b; font-size: 12px; line-height: 1.4;">
@@ -434,7 +433,7 @@ export async function sendVerificationEmail(params: {
   const smtpUser = process.env.SMTP_USER
   const smtpPass = process.env.SMTP_PASS
   const fromEmail =
-    process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat" <no-reply@rotabeat.com>'
+    process.env.SMTP_FROM || process.env.EMAIL_FROM || '"RotaBeat" <noreply@rotabeat.com>'
 
   let sent = false
   let simulated = false
@@ -502,7 +501,7 @@ export async function sendVerificationEmail(params: {
         reason,
       },
     })
-    .catch(() => {})
+    .catch(() => { })
 
   return { sent, simulated, reason }
 }

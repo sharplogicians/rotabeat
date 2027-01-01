@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 
 import { verifyPassword, hashPassword, verifyPin, hashPin, createSessionToken, getSessionCookieHeader } from "@/lib/auth"
+import { verifyActiveDeviceFromRequest } from "@/lib/device-auth"
+import { logAuditEvent } from "@/lib/audit"
 import { deriveCurrentAttendanceStatus } from "@/lib/attendance"
 import { logger } from "@/lib/logger"
 
@@ -258,6 +260,24 @@ async function handleEmployeeSuccessResponse(employee: any, secretInput: string,
 // ─────────────────────────────────────────────────────────────────────────────
 async function handleAppLoginRequest(body: any, request: Request, todayIso: string) {
   const timestamp = new Date().toISOString()
+
+  // 1. Strict Approach 1 Device-to-Location Lock (verify signed x-device-token + active KioskDevice)
+  const deviceCheck = await verifyActiveDeviceFromRequest(request, body?.deviceToken)
+  if (!deviceCheck.ok) {
+    return NextResponse.json(
+      {
+        success: false,
+        timestamp,
+        error: {
+          code: deviceCheck.code,
+          message: deviceCheck.message,
+        },
+      },
+      { status: deviceCheck.status }
+    )
+  }
+  const pairedDevice = deviceCheck.device
+
   const username = (body.username || body.identifier || "").trim()
   const pin = (body.pin || body.password || "").trim()
 
@@ -281,14 +301,15 @@ async function handleAppLoginRequest(body: any, request: Request, todayIso: stri
   // Ensure Owner and Site Manager user accounts cannot access the mobile app
   const managerUser = await prisma.user.findFirst({
     where: {
+      businessId: pairedDevice.businessId,
       OR: [{ email: cleanInput }, { username: cleanInput }],
     },
   })
 
   if (managerUser && (managerUser.role === "business_owner" || managerUser.role === "head_office" || managerUser.role === "manager")) {
-    // Check if there is an employee record for them, if not block immediately
+    // Check if there is an employee record for them in this business, if not block immediately
     const linkedEmployee = await prisma.employee.findFirst({
-      where: { email: cleanInput, status: "active" },
+      where: { businessId: pairedDevice.businessId, email: cleanInput, status: "active" },
     })
 
     if (!linkedEmployee) {
@@ -306,9 +327,10 @@ async function handleAppLoginRequest(body: any, request: Request, todayIso: stri
     }
   }
 
-  // Search employee by email, employeeNumber, or ID
+  // Search employee strictly within the paired device's business
   const employee = await prisma.employee.findFirst({
     where: {
+      businessId: pairedDevice.businessId,
       OR: [
         { email: cleanInput },
         { employeeNumber: username },
@@ -321,7 +343,7 @@ async function handleAppLoginRequest(body: any, request: Request, todayIso: stri
     },
   })
 
-  // 401 Unauthorized - Invalid Credentials (Employee not found or inactive)
+  // 401 Unauthorized - Invalid Credentials (Employee not found in this business or inactive)
   if (!employee || employee.status !== "active") {
     return NextResponse.json(
       {
@@ -333,6 +355,40 @@ async function handleAppLoginRequest(body: any, request: Request, todayIso: stri
         },
       },
       { status: 401 }
+    )
+  }
+
+  // 403 Forbidden - Employee belongs to a different location in the same business
+  if (employee.primarySiteId !== pairedDevice.locationId) {
+    await logAuditEvent({
+      businessId: pairedDevice.businessId,
+      userName: `${employee.firstName} ${employee.lastName}`,
+      role: "employee",
+      siteId: pairedDevice.locationId,
+      entity: "Employee",
+      action: "WRONG_LOCATION_LOGIN_BLOCKED",
+      newValue: {
+        employeeId: employee.id,
+        employeeSiteId: employee.primarySiteId,
+        employeeSiteName: employee.primarySite?.name || null,
+        deviceId: pairedDevice.deviceId,
+        deviceLocationId: pairedDevice.locationId,
+        deviceLocationName: pairedDevice.locationName,
+      },
+      reason: "Blocked mobile login attempt from a different location",
+      source: "mobile_app",
+    }).catch(() => {})
+
+    return NextResponse.json(
+      {
+        success: false,
+        timestamp,
+        error: {
+          code: "WRONG_LOCATION",
+          message: `This employee is assigned to ${employee.primarySite?.name || "another location"} and cannot log in on the ${pairedDevice.locationName} device.`,
+        },
+      },
+      { status: 403 }
     )
   }
 

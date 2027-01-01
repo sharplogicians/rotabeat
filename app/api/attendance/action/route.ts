@@ -11,6 +11,8 @@ import {
 } from "@/lib/attendance"
 import { verifyFaceMatch } from "@/lib/face-recognition"
 import { logger } from "@/lib/logger"
+import { getApiUser } from "@/lib/auth-guard"
+import { verifyActiveDeviceFromRequest, DEVICE_TOKEN_HEADER } from "@/lib/device-auth"
 
 export async function POST(request: Request) {
   const serverDateObj = new Date()
@@ -95,13 +97,36 @@ export async function POST(request: Request) {
 
     const actionType = action as AttendanceActionType
 
+    // Require either a valid web session OR a verified paired device token (strict Approach 1 lock for mobile app)
+    const webUser = getApiUser(request)
+    const hasDeviceToken = Boolean(request.headers.get(DEVICE_TOKEN_HEADER) || body.deviceToken)
+    let pairedDevice: { businessId: string; locationId: string; locationName: string } | null = null
+
+    if (isAppRequest || !webUser || hasDeviceToken) {
+      const deviceCheck = await verifyActiveDeviceFromRequest(request, body.deviceToken)
+      if (!deviceCheck.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            timestamp: serverTimestamp,
+            error: {
+              code: deviceCheck.code,
+              message: deviceCheck.message,
+            },
+            message: deviceCheck.message,
+          },
+          { status: deviceCheck.status }
+        )
+      }
+      pairedDevice = deviceCheck.device
+    }
+
     // Fetch employee from database by id, employeeNumber, or email.
-    // When siteId is provided, scope employeeNumber matching to that site's business so
-    // two businesses sharing a location prefix (e.g. MAN-001) can never collide.
+    // Strictly scoped to the paired device's business (or web user's business / siteId).
     const cleanId = rawIdentifier.toLowerCase()
     const upperId = rawIdentifier.toUpperCase()
-    let scopedBusinessId: string | null = null
-    if (siteId && typeof siteId === "string" && siteId.trim()) {
+    let scopedBusinessId: string | null = pairedDevice?.businessId || webUser?.businessId || null
+    if (!scopedBusinessId && siteId && typeof siteId === "string" && siteId.trim()) {
       const siteRecord = await prisma.location.findUnique({
         where: { id: siteId.trim() },
         select: { businessId: true },
@@ -150,6 +175,22 @@ export async function POST(request: Request) {
           message: "Employee not found.",
         },
         { status: 404 }
+      )
+    }
+
+    if (pairedDevice && employee.primarySiteId !== pairedDevice.locationId) {
+      const msg = `This employee is assigned to ${employee.primarySite?.name || "another location"} and cannot clock in on the ${pairedDevice.locationName} device.`
+      return NextResponse.json(
+        {
+          success: false,
+          timestamp: serverTimestamp,
+          error: {
+            code: "WRONG_LOCATION",
+            message: msg,
+          },
+          message: msg,
+        },
+        { status: 403 }
       )
     }
 

@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { SiteFormSheet } from "@/components/sites/site-form-sheet"
-import { Building2, MapPin, Pencil, Plus, UserCog, Trash2 } from "lucide-react"
+import { Building2, MapPin, Pencil, Plus, Trash2, Smartphone, ShieldOff } from "lucide-react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,7 +21,30 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import type { Site, User } from "@/lib/types"
+import type { Site } from "@/lib/types"
+
+interface PairedDeviceItem {
+  id: string
+  locationId: string
+  name: string
+  status: string
+  registeredAt: string
+  lastActiveAt: string | null
+}
+
+function formatDeviceTime(iso: string | null): string {
+  if (!iso) return "Never used"
+  try {
+    return new Date(iso).toLocaleString("en-GB", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+  } catch {
+    return iso
+  }
+}
 
 export default function SitesPage() {
   const { state, dispatch } = useAppStore()
@@ -30,6 +53,52 @@ export default function SitesPage() {
   const [editingSite, setEditingSite] = React.useState<Site | undefined>(undefined)
   const [siteToDelete, setSiteToDelete] = React.useState<Site | null>(null)
   const [deleting, setDeleting] = React.useState(false)
+  const [devices, setDevices] = React.useState<PairedDeviceItem[]>([])
+  const [deviceToRevoke, setDeviceToRevoke] = React.useState<(PairedDeviceItem & { siteName: string }) | null>(null)
+  const [revokingDevice, setRevokingDevice] = React.useState(false)
+
+  const isOwner = state.role === "business_owner" || state.role === "head_office"
+
+  const loadDevices = React.useCallback(async () => {
+    if (!state.sessionReady || !isOwner) return
+    try {
+      const res = await fetch(apiUrl("/api/device/list"), { cache: "no-store" })
+      if (!res.ok) return
+      const data = await res.json().catch(() => null)
+      if (data?.success && Array.isArray(data.devices)) {
+        setDevices(data.devices)
+      }
+    } catch {}
+  }, [state.sessionReady, isOwner])
+
+  React.useEffect(() => {
+    loadDevices()
+  }, [loadDevices])
+
+  async function handleRevokeDevice(device: PairedDeviceItem & { siteName: string }) {
+    setRevokingDevice(true)
+    try {
+      const res = await fetch(apiUrl("/api/device/revoke"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: device.id }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || "Failed to revoke device.")
+        return
+      }
+      setDevices((prev) =>
+        prev.map((d) => (d.id === device.id ? { ...d, status: "revoked" } : d))
+      )
+      toast.success(data.message || `Revoked ${device.name}`)
+      setDeviceToRevoke(null)
+    } catch {
+      toast.error("Network error while revoking device.")
+    } finally {
+      setRevokingDevice(false)
+    }
+  }
 
   async function handleDeleteSite(site: Site) {
     setDeleting(true)
@@ -52,8 +121,6 @@ export default function SitesPage() {
       setDeleting(false)
     }
   }
-
-  const isOwner = state.role === "business_owner" || state.role === "head_office"
 
   if (!isOwner) {
     return (
@@ -170,6 +237,70 @@ export default function SitesPage() {
                         {site.address}
                       </p>
                     </div>
+
+                    {/* Paired Mobile Devices for this Location */}
+                    {(() => {
+                      const siteDevices = devices.filter((d) => d.locationId === site.id)
+                      const activeCount = siteDevices.filter((d) => d.status === "active").length
+                      return (
+                        <div className="mt-2 rounded-lg border border-border/70 bg-muted/30 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-foreground flex items-center gap-1.5">
+                              <Smartphone className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                              Paired App Devices
+                            </span>
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                              {activeCount} active
+                            </Badge>
+                          </div>
+
+                          {siteDevices.length === 0 ? (
+                            <p className="text-[11px] text-muted-foreground leading-snug">
+                              No paired devices yet. A Site Manager pairs the app once on first launch.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {siteDevices.map((dev) => {
+                                const isActiveDev = dev.status === "active"
+                                return (
+                                  <div
+                                    key={dev.id}
+                                    className="flex items-center justify-between gap-2 rounded-md bg-background/80 border border-border/60 px-2 py-1.5 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-medium truncate">{dev.name}</span>
+                                        <span
+                                          className={`inline-block size-1.5 rounded-full shrink-0 ${
+                                            isActiveDev ? "bg-emerald-500" : "bg-slate-400"
+                                          }`}
+                                          title={isActiveDev ? "Active" : "Revoked"}
+                                        />
+                                      </div>
+                                      <p className="text-[10px] text-muted-foreground">
+                                        {isActiveDev ? `Last active: ${formatDeviceTime(dev.lastActiveAt)}` : "Revoked"}
+                                      </p>
+                                    </div>
+                                    {isActiveDev && (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-6 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive shrink-0"
+                                        onClick={() => setDeviceToRevoke({ ...dev, siteName: site.name })}
+                                      >
+                                        <ShieldOff className="size-3 mr-1" />
+                                        Revoke
+                                      </Button>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </CardHeader>
 
                   <CardContent className="pt-0 flex items-center gap-2 border-t border-border mt-3 pt-3">
@@ -249,6 +380,36 @@ export default function SitesPage() {
               disabled={deleting}
             >
               {deleting ? "Deleting location & all data…" : "Yes, delete everything"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={Boolean(deviceToRevoke)}
+        onOpenChange={(open) => !open && !revokingDevice && setDeviceToRevoke(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-destructive flex items-center gap-2">
+              <ShieldOff className="size-5" />
+              Revoke {deviceToRevoke?.name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This will immediately disconnect <strong>{deviceToRevoke?.name}</strong> from{" "}
+              <strong>{deviceToRevoke?.siteName}</strong>. Employees will no longer be able to log in or clock in on this device until a Site Manager pairs it again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={revokingDevice}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={revokingDevice}
+              onClick={(e) => {
+                e.preventDefault()
+                if (deviceToRevoke) handleRevokeDevice(deviceToRevoke)
+              }}
+            >
+              {revokingDevice ? "Revoking…" : "Yes, revoke device"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

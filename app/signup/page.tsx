@@ -29,6 +29,19 @@ import { toast } from "sonner"
 
 type FieldErrors = Record<string, string>
 
+const EMAIL_ERROR_MESSAGE = "Please enter a valid work email address."
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+/** Returns an error message when the email is empty, incomplete (e.g. "owner" or "owner@x"), or malformed. */
+function validateEmail(value: string): string {
+  return EMAIL_REGEX.test(value.trim()) ? "" : EMAIL_ERROR_MESSAGE
+}
+
+function focusFieldSoon(id: string) {
+  if (typeof window === "undefined") return
+  window.setTimeout(() => document.getElementById(id)?.focus(), 0)
+}
+
 function evaluatePasswordStrength(password: string) {
   const checks = {
     length: password.length >= 8,
@@ -77,6 +90,7 @@ export default function SignupPage() {
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({})
   const [formError, setFormError] = React.useState<string | null>(null)
   const [step, setStep] = React.useState<1 | 2 | 3 | 4>(1)
+  const lastStepChangeAt = React.useRef(0)
   // Post-signup confirmation state
   const [submittedState, setSubmittedState] = React.useState<{
     email: string
@@ -109,6 +123,34 @@ export default function SignupPage() {
     if (formError) setFormError(null)
   }
 
+  const setFieldError = (field: string, message: string) => {
+    setFieldErrors((prev) => {
+      const next = { ...prev }
+      if (message) next[field] = message
+      else delete next[field]
+      return next
+    })
+  }
+
+  // Validate when the user leaves a field (incomplete values like "owner" are caught immediately)
+  function handleEmailBlur() {
+    if (!ownerEmail.trim()) return // empty is reported on submit
+    setFieldError("ownerEmail", validateEmail(ownerEmail))
+  }
+
+  function handlePasswordBlur() {
+    if (!password) return
+    setFieldError("password", strength.valid ? "" : "Password must meet all requirements below.")
+    if (confirmPassword) {
+      setFieldError("confirmPassword", password === confirmPassword ? "" : "Passwords do not match.")
+    }
+  }
+
+  function handleConfirmPasswordBlur() {
+    if (!confirmPassword) return
+    setFieldError("confirmPassword", password === confirmPassword ? "" : "Passwords do not match.")
+  }
+
   function handleNext() {
     const errs: FieldErrors = {}
     if (step === 1) {
@@ -135,12 +177,22 @@ export default function SignupPage() {
       if (!ownerLastName.trim()) errs.ownerLastName = "Last name is required."
     }
     if (Object.keys(errs).length > 0) {
+      // Show the error inline on the field (no duplicate top banner) and focus it
       setFieldErrors(errs)
-      setFormError(Object.values(errs)[0])
+      setFormError(null)
+      const firstKey = Object.keys(errs)[0]
+      const idByKey: Record<string, string> = {
+        "location.name": "locationName",
+        "location.address": "locationAddress",
+        "location.town": "locationTown",
+        "location.phone": "locationPhone",
+      }
+      focusFieldSoon(idByKey[firstKey] ?? firstKey)
       return
     }
     setFieldErrors({})
     setFormError(null)
+    lastStepChangeAt.current = Date.now()
     setStep((s) => (s < 4 ? ((s + 1) as 1 | 2 | 3 | 4) : s))
   }
 
@@ -152,6 +204,8 @@ export default function SignupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (loading) return
+    // Ignore a stray submit fired by the same click that moved us to the last step
+    if (Date.now() - lastStepChangeAt.current < 400) return
     if (step < 4) {
       handleNext()
       return
@@ -179,8 +233,9 @@ export default function SignupPage() {
     if (!ownerLastName.trim()) {
       nextErrors.ownerLastName = "Last name is required."
     }
-    if (!ownerEmail.trim() || !ownerEmail.includes("@")) {
-      nextErrors.ownerEmail = "Please enter a valid work email address."
+    const emailError = validateEmail(ownerEmail)
+    if (emailError) {
+      nextErrors.ownerEmail = emailError
     }
     if (!strength.valid) {
       nextErrors.password = "Password must meet all requirements below."
@@ -196,12 +251,18 @@ export default function SignupPage() {
     }
 
     if (Object.keys(nextErrors).length > 0) {
+      // Field-level errors are shown inline under each field (no duplicate top banner)
       setFieldErrors(nextErrors)
-      setFormError(Object.values(nextErrors)[0])
+      setFormError(null)
       const keys = Object.keys(nextErrors)
       if (keys.includes("businessName")) setStep(1)
       else if (keys.some((k) => k.startsWith("location."))) setStep(2)
       else if (keys.includes("ownerFirstName") || keys.includes("ownerLastName")) setStep(3)
+      else {
+        const focusOrder = ["ownerEmail", "password", "confirmPassword"]
+        const firstFocusable = focusOrder.find((k) => keys.includes(k))
+        if (firstFocusable) focusFieldSoon(firstFocusable)
+      }
       return
     }
 
@@ -650,6 +711,7 @@ export default function SignupPage() {
                         setOwnerEmail(e.target.value)
                         clearFieldError("ownerEmail")
                       }}
+                      onBlur={handleEmailBlur}
                       aria-invalid={Boolean(fieldErrors.ownerEmail)}
                       required
                     />
@@ -709,6 +771,7 @@ export default function SignupPage() {
                           setPassword(e.target.value)
                           clearFieldError("password")
                         }}
+                        onBlur={handlePasswordBlur}
                         className="pr-10"
                         aria-invalid={Boolean(fieldErrors.password)}
                         required
@@ -776,6 +839,7 @@ export default function SignupPage() {
                           setConfirmPassword(e.target.value)
                           clearFieldError("confirmPassword")
                         }}
+                        onBlur={handleConfirmPasswordBlur}
                         className="pr-10"
                         aria-invalid={Boolean(fieldErrors.confirmPassword)}
                         required
@@ -889,6 +953,7 @@ export default function SignupPage() {
                     )}
                     {step < 4 ? (
                       <Button
+                        key="btn-continue"
                         type="button"
                         onClick={handleNext}
                         className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
@@ -898,6 +963,7 @@ export default function SignupPage() {
                       </Button>
                     ) : (
                       <Button
+                        key="btn-submit"
                         type="submit"
                         disabled={loading}
                         className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold h-10"
